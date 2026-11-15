@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c1017">
+<meta name="description" content="Workspace para jogos de navegador: perfis, categorias e várias telas lado a lado.">
+<title>Browser Gaming Suite</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="modulepreload" href="model.mjs">
+<link rel="modulepreload" href="frames.mjs">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.mjs"></script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand"><div class="brand-icon">BG</div><div>browser gaming<span>SUITE / WEB</span></div></div>
+  <div class="section-label">WORKSPACE <span id="profile-count">00</span></div>
+  <div class="sidebar-actions"><button id="new-profile" class="new-profile">＋ Perfil</button><button id="new-category" class="new-profile">＋ Categoria</button></div>
+  <button id="overview" class="overview-button"><span class="overview-icon">▦</span><span class="profile-text"><span class="profile-name">Todas as telas</span><small class="profile-usage" id="overview-count">Nenhum perfil iniciado</small></span></button>
+  <nav id="profiles" aria-label="Perfis de jogos"></nav>
+  <div class="sidebar-bottom">
+    <div class="engine" id="engine" title="Telas carregadas na memória agora"><i></i> <span id="resident-count">0 telas carregadas</span></div>
+    <button id="settings" class="text-button">⚙ Preferências de sessão</button>
+    <p>Browser Gaming Suite <span>v0.2.0 web</span></p>
+  </div>
+</aside>
+<main>
+  <section class="workspace-heading"><div class="title-wrap"><h1 id="profile-title">Browser Gaming Suite</h1><span id="profile-sub" class="subtitle"></span></div><button id="edit-profile" class="outline hidden">Editar perfil</button></section>
+  <section class="controls">
+    <div class="segmented"><button id="grid" class="active">▦ Mosaico</button><button id="single">▣ Individual</button><button id="visuals" aria-pressed="false">◌ Sem visuais</button></div>
+    <div class="controls-right"><label for="mode">Recursos</label><select id="mode"><option value="performance">⚡ Desempenho</option><option value="balanced" selected>◉ Equilibrado</option><option value="eco">♧ Economia</option></select><button id="run" class="primary hidden">▶ Iniciar perfil</button><button id="run-all" class="primary hidden">▶ Iniciar todos</button></div>
+  </section>
+  <div id="account-tabs" class="account-tabs"></div>
+  <section id="screens" class="screens"></section>
+  <section id="empty" class="empty"><div class="orb">▦</div><span class="eyebrow">PRONTO PARA JOGAR</span><h2>Um workspace para cada jogo.</h2><p>Perfis, categorias e até 4 telas lado a lado, direto no navegador.</p><button id="empty-create" class="primary">＋ Criar primeiro perfil</button></section>
+</main>
+<div id="frame-layer" class="frame-layer" aria-live="off"></div>
+
+<dialog id="profile-dialog"><form id="profile-form"><div class="dialog-heading"><div><span class="eyebrow">CONFIGURAR WORKSPACE</span><h2 id="dialog-title">Novo perfil de jogo</h2></div><button type="button" data-close class="icon-button" aria-label="Fechar">✕</button></div>
+  <label>Nome do jogo<input name="name" required maxlength="120" placeholder="Ex.: Meu jogo online"></label>
+  <label>Categoria<select id="profile-category"><option value="">Sem categoria</option></select></label>
+  <label>URL do jogo<input name="url" type="url" required placeholder="https://jogo.exemplo.com"><small>Alguns sites bloqueiam ser abertos dentro de outra página. Nesse caso use ↗ para abrir a tela numa janela própria.</small></label>
+  <div class="account-heading"><label>Telas</label><button type="button" id="add-account" class="text-button">＋ Adicionar tela</button></div>
+  <div id="account-fields"></div>
+  <p class="hint">No navegador, todas as telas do mesmo site compartilham o mesmo login (cookies). Para contas diferentes ao mesmo tempo, use o modo de múltiplas sessões do jogo, se houver, ou abra cada conta num perfil diferente do navegador.</p>
+  <div class="dialog-actions"><button type="button" id="delete-profile" class="danger hidden">Excluir perfil</button><button type="button" data-close class="outline">Cancelar</button><button type="submit" class="primary">Salvar perfil</button></div>
+</form></dialog>
+
+<dialog id="settings-dialog"><div class="dialog-heading"><div><span class="eyebrow">PERSISTÊNCIA E MEMÓRIA</span><h2>Preferências de sessão</h2></div><button data-close class="icon-button" aria-label="Fechar">✕</button></div>
+  <label class="check"><input id="restore" type="checkbox"> Restaurar perfis iniciados ao abrir o aplicativo</label>
+  <p class="hint">Na restauração, as telas só são carregadas quando aparecem, para o aplicativo abrir rápido mesmo com muitos perfis.</p>
+  <label class="field">Limite de telas carregadas (modo Equilibrado)<input id="cap" type="number" min="0" max="32"><small id="cap-hint"></small></label>
+  <p class="hint" id="mode-hint"></p>
+  <div class="settings-row"><button id="export" type="button" class="outline">⇩ Exportar perfis</button><button id="import" type="button" class="outline">⇧ Importar perfis</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
+  <div class="dialog-actions"><button data-close class="outline">Cancelar</button><button id="save-settings" class="primary">Salvar preferências</button></div>
+</dialog>
+
+<dialog id="confirm-dialog"><h2 id="confirm-title">Confirmar exclusão</h2><p id="confirm-message" class="hint"></p><div class="dialog-actions"><button id="confirm-no" class="outline">Cancelar</button><button id="confirm-yes" class="danger">Excluir</button></div></dialog>
+
+<dialog id="category-dialog"><form id="category-form"><div class="dialog-heading"><h2 id="category-title">Nova categoria</h2><button type="button" data-close class="icon-button" aria-label="Fechar">✕</button></div>
+  <label>Nome<input id="category-name" required maxlength="80" placeholder="Ex.: RPG"></label>
+  <p class="hint">Arraste os perfis para esta categoria. Ao excluir a categoria, os perfis voltam para Sem categoria.</p>
+  <div class="dialog-actions"><button type="button" id="delete-category" class="danger hidden">Excluir categoria</button><button type="button" data-close class="outline">Cancelar</button><button type="submit" class="primary">Salvar</button></div>
+</form></dialog>
+
+<div id="toast" role="status" class="toast hidden"></div>
+</body>
+</html>

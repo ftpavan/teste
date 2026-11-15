@@ -1,0 +1,13 @@
+{
+  "name": "Browser Gaming Suite",
+  "short_name": "Gaming Suite",
+  "description": "Workspace para jogos de navegador: perfis, categorias e várias telas lado a lado.",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#07090d",
+  "theme_color": "#0c1017",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
