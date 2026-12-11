@@ -16,6 +16,8 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      CERT: ${{ secrets.WINDOWS_CERTIFICATE }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,9 +31,29 @@ jobs:
         with:
           node-version: 22
 
+      # Assinatura de código (opcional). Fica ativa quando os segredos do repositório
+      # WINDOWS_CERTIFICATE (arquivo .pfx em base64) e WINDOWS_CERTIFICATE_PASSWORD existem.
+      - name: Preparar certificado de assinatura
+        id: sign
+        if: ${{ env.CERT != '' }}
+        env:
+          CERT: ${{ secrets.WINDOWS_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT))
+          $pwd = ConvertTo-SecureString -String $env:CERT_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pwd
+          Remove-Item $pfx
+          $conf = @{ bundle = @{ windows = @{ certificateThumbprint = $cert.Thumbprint; digestAlgorithm = "sha256"; timestampUrl = "http://timestamp.digicert.com" } } } | ConvertTo-Json -Depth 5
+          $path = Join-Path $env:RUNNER_TEMP "sign.json"
+          Set-Content -Path $path -Value $conf
+          "config=--config $path" >> $env:GITHUB_OUTPUT
+
       - name: Gerar instalador
         working-directory: desktop/src-tauri
-        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis ${{ steps.sign.outputs.config }}
 
       - name: Enviar instalador como artefato
         uses: actions/upload-artifact@v4

@@ -1,4 +1,4 @@
-# Browser Gaming Suite — desktop (Windows) v0.3.0
+# Browser Gaming Suite — desktop (Windows) v0.4.0
 
 App desktop novo, escrito do zero em Tauri 2.13 + WebView2. A interface é a mesma da versão web (`desktop/src` usa os mesmos arquivos).
 
@@ -26,3 +26,15 @@ Clique no título de uma tela para torná-la a **tela ativa** (som e FPS cheio).
 ## Não incluído nesta versão
 Macros e "limpar cache" da 0.1.x (podem voltar depois). Os perfis ficam em `%APPDATA%\br.ftpavan.browsergamingsuite\profiles.json`;
 os da versão antiga não são migrados automaticamente, mas o formato é o mesmo (importe pelo menu Preferências).
+
+## Novidades da 0.4.0
+- **Resolução das telas sem foco** (100/75/50%): a tela ativa sempre em resolução cheia.
+- **Bloqueador de anúncios e rastreadores** (~50 domínios comuns; filtros por domínio, o resto da página não passa pelo filtro).
+- **Bandeja do sistema**: fechar a janela mantém os jogos rodando; menu com Mostrar, Silenciar tudo e Sair.
+
+## Assinar o instalador (remove o aviso do SmartScreen)
+1. Obtenha um certificado de assinatura de código (.pfx).
+2. Em GitHub › Settings › Secrets and variables › Actions, crie:
+   - `WINDOWS_CERTIFICATE`: o .pfx em base64 (`[Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx"))` no PowerShell)
+   - `WINDOWS_CERTIFICATE_PASSWORD`: a senha do .pfx
+3. A próxima compilação sai assinada automaticamente. Sem os segredos, o instalador continua sendo gerado sem assinatura.

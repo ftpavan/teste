@@ -16,7 +16,7 @@
 </head>
 <body>
 <aside class="sidebar">
-  <div class="brand"><div class="brand-icon">BG</div><div>browser gaming<span>SUITE / WEB</span></div></div>
+  <div class="brand"><div class="brand-icon">BG</div><div>BROWSER GAMING<span>SUITE / WEB</span></div></div>
   <div class="section-label">WORKSPACE <span id="profile-count">00</span></div>
   <div class="sidebar-actions"><button id="new-profile" class="new-profile">＋ Perfil</button><button id="new-category" class="new-profile">＋ Categoria</button></div>
   <button id="overview" class="overview-button"><span class="overview-icon">▦</span><span class="profile-text"><span class="profile-name">Todas as telas</span><small class="profile-usage" id="overview-count">Nenhum perfil iniciado</small></span></button>
@@ -25,7 +25,7 @@
     <div class="engine" id="engine" title="Telas carregadas na memória agora"><i></i> <span id="resident-count">0 telas carregadas</span></div>
     <div id="ext-status" class="ext-status"></div>
     <button id="settings" class="text-button">⚙ Preferências de sessão</button>
-    <p>Browser Gaming Suite <span id="app-version">v0.3.0 web</span></p>
+    <p>Browser Gaming Suite <span id="app-version">v0.4.0 web</span></p>
   </div>
 </aside>
 <main>
@@ -54,6 +54,8 @@
   <label class="check"><input id="restore" type="checkbox"> Restaurar perfis iniciados ao abrir o aplicativo</label>
   <p class="hint">Na restauração, as telas só são carregadas quando aparecem, para o aplicativo abrir rápido mesmo com muitos perfis.</p>
   <label class="field native-only">FPS das telas sem foco<select id="fps"><option value="0">Sem limite</option><option value="60">60 fps</option><option value="30">30 fps</option><option value="15">15 fps</option><option value="5">5 fps</option></select><small>A tela ativa sempre roda no FPS normal. Limitar as outras reduz bastante o uso de CPU e GPU.</small></label>
+  <label class="field native-only">Resolução das telas sem foco<select id="quality"><option value="100">100% (normal)</option><option value="75">75%</option><option value="50">50%</option></select><small>A tela ativa sempre usa a resolução cheia. Com menos resolução, as outras gastam menos memória de GPU; o conteúdo delas aparece um pouco menor.</small></label>
+  <label class="check native-only"><input id="adblock" type="checkbox"> Bloquear anúncios e rastreadores nas telas dos jogos</label>
   <label class="field">Limite de telas carregadas (modo Equilibrado)<input id="cap" type="number" min="0" max="32"><small id="cap-hint"></small></label>
   <p class="hint" id="mode-hint"></p>
   <div class="ext-box web-only"><strong>Sites que recusam conectar</strong><p class="hint">Alguns sites proíbem ser abertos dentro de outra página. A extensão <b>Liberar telas</b> remove esse bloqueio só nas telas deste app. Baixe a pasta <a href="https://github.com/ftpavan/teste/tree/main/extensao" target="_blank" rel="noopener">extensao</a>, abra <code>chrome://extensions</code> (ou <code>edge://extensions</code>), ative o Modo do desenvolvedor e clique em Carregar sem compactação.</p></div>

@@ -342,6 +342,8 @@ $('#run').onclick = () => change(() => { const p = current(); if (p) p.running =
 
 $('#settings').onclick = () => {
   if ($('#fps')) $('#fps').value = String(config.inactiveFps ?? 30);
+  if ($('#quality')) $('#quality').value = String(config.inactiveQuality ?? 75);
+  if ($('#adblock')) $('#adblock').checked = config.adBlock !== false;
   $('#restore').checked = config.restore;
   $('#cap').value = config.residentCap || '';
   $('#cap').placeholder = String(deviceCap);
@@ -351,8 +353,9 @@ $('#settings').onclick = () => {
 };
 $('#save-settings').onclick = () => {
   const cap = Number($('#cap').value);
-  const fps = Number($('#fps')?.value ?? 30);
-  change(() => { config.inactiveFps = fps; config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
+  const fps = Number($('#fps')?.value ?? 30), quality = Number($('#quality')?.value ?? 75), adBlock = $('#adblock')?.checked ?? true;
+  if (native && adBlock !== config.adBlock) toast('O bloqueador vale para telas abertas a partir de agora. Recarregue as telas (↻) para aplicar.');
+  change(() => { config.inactiveFps = fps; config.inactiveQuality = quality; config.adBlock = adBlock; config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
   closeDialog($('#settings-dialog'));
 };
 $('#export').onclick = () => {
@@ -388,16 +391,18 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.3.0 desktop';
+  $('#app-version').textContent = 'v0.4.0 desktop';
   $('#accounts-hint').textContent = 'Cada tela tem login próprio (perfil isolado do WebView2), mas todas dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');
     if (saved) { config = normalizeConfig(saved); if (!config.restore) config.profiles.forEach(p => p.running = false); }
     else persist(); // primeira execução: grava o que veio do armazenamento local
   } catch (e) { toast(`Não foi possível ler os perfis: ${e}`, true); }
-  const applyFps = () => tauri.core.invoke('set_inactive_fps', { fps: config.inactiveFps ?? 30 }).catch(() => {});
-  applyFps();
-  $('#save-settings').addEventListener('click', applyFps);
+  const applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock } }).catch(() => {});
+  applyOptions();
+  $('#save-settings').addEventListener('click', () => { applyOptions(); pool.force?.(); });
+  // "Silenciar tudo" na bandeja: reaplica o som de todas as telas.
+  tauri.event.listen('resync', ({ payload }) => { pool.force?.(); toast(payload ? 'Todas as telas silenciadas.' : 'Som reativado na tela ativa.'); });
   const usage = async () => {
     if (document.hidden) return;
     try {

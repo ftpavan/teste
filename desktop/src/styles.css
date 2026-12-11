@@ -201,3 +201,6 @@ small{display:block;margin-top:7px;font-size:11px;line-height:1.5;color:var(--mu
 .screen.active-screen{border-color:rgba(183,245,107,.45);box-shadow:0 0 0 1px rgba(183,245,107,.25),var(--shadow)}
 .screen.active-screen .screen-header strong::after{content:" · som";color:var(--accent);font-weight:500}
 .native .toast{bottom:auto;top:14px}
+.brand{text-transform:uppercase;letter-spacing:.6px}
+.native #quality{display:block;width:100%;margin-top:7px}.native .check.native-only{display:flex}
+input[hidden]{display:none!important}

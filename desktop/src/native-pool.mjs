@@ -89,6 +89,7 @@ export function createNativePool({ invoke, listen, clipTo, onStatus = () => {}, 
   return {
     sync({ visible, resident: r, mode: m, cap: c }) { hosts = visible; resident = r; mode = m; cap = c; schedule(); },
     setOverlay(v) { overlay = v; if (v) { cancelAnimationFrame(raf); raf = 0; flush(); } else schedule(); },
+    force() { lastSent = ''; schedule(); },
     setActive(key) { active = key; schedule(); },
     get active() { return active; },
     reload(key) { return invoke('browser_action', { key, action: 'reload' }); },

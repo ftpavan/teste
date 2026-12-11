@@ -5,7 +5,15 @@
 //! (`profile_identifier`), que isola cookies e login mas divide o processo do navegador,
 //! o processo de GPU e o serviço de rede. Antes, cada conta subia um Edge inteiro.
 
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,6 +58,7 @@ struct View {
     rect: Option<Rect>,
     muted: Option<bool>,
     fps: u32,
+    raster: Option<u32>,
 }
 
 #[derive(Default)]
@@ -127,6 +136,80 @@ fn tune(wv: &Webview, low_memory: Option<bool>, mute: Option<bool>, suspend: Opt
 #[cfg(not(windows))]
 fn tune(_: &Webview, _: Option<bool>, _: Option<bool>, _: Option<bool>) {}
 
+/// Resolução de renderização da tela, em % da escala do monitor. Abaixo de 100 o WebView2
+/// desenha menos pixels (menos memória de GPU e menos trabalho por quadro).
+#[cfg(windows)]
+fn set_quality(wv: &Webview, percent: u32, monitor_scale: f64) {
+    let _ = wv.with_webview(move |pw| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
+        use windows::core::Interface;
+        let Ok(c) = pw.controller().cast::<ICoreWebView2Controller3>() else { return };
+        if percent >= 100 {
+            let _ = c.SetRasterizationScale(monitor_scale);
+            let _ = c.SetShouldDetectMonitorScaleChanges(true);
+        } else {
+            let _ = c.SetShouldDetectMonitorScaleChanges(false);
+            let _ = c.SetRasterizationScale(monitor_scale * percent as f64 / 100.0);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_quality(_: &Webview, _: u32, _: f64) {}
+
+/// Domínios de anúncios e rastreamento mais comuns em sites de jogos.
+const BLOCKED: &[&str] = &[
+    "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
+    "googletagmanager.com", "googletagservices.com", "adservice.google.com", "pagead2.googlesyndication.com",
+    "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "rubiconproject.com",
+    "pubmatic.com", "openx.net", "casalemedia.com", "taboola.com", "outbrain.com", "smartadserver.com",
+    "moatads.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "clarity.ms",
+    "connect.facebook.net", "ads-twitter.com", "analytics.tiktok.com", "bat.bing.com", "yandex.ru/metrika",
+    "mc.yandex.ru", "advertising.com", "adform.net", "sharethrough.com", "teads.tv", "yieldmo.com",
+    "33across.com", "media.net", "propellerads.com", "popads.net", "popcash.net", "exoclick.com",
+    "juicyads.com", "adsterra.com", "hilltopads.net", "mgid.com", "revcontent.com", "zedo.com",
+    "imasdk.googleapis.com", "fundingchoicesmessages.google.com", "cdn.privacy-mgmt.com",
+];
+
+/// Responde 403 vazio para pedidos aos domínios bloqueados. Os filtros são por domínio,
+/// então só esses pedidos passam pelo handler (o resto da página não é afetado).
+#[cfg(windows)]
+fn install_blocker(wv: &Webview) {
+    let _ = wv.with_webview(|pw| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use windows::core::{Interface, HSTRING};
+        let Ok(core) = pw.controller().CoreWebView2() else { return };
+        let env = pw.environment();
+        let w22 = core.cast::<ICoreWebView2_22>().ok();
+        for d in BLOCKED {
+            for pattern in [format!("*://*.{d}*"), format!("*://{d}*")] {
+                let p = HSTRING::from(pattern);
+                let _ = match &w22 {
+                    Some(w) => w.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                        &p,
+                        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                    ),
+                    None => core.AddWebResourceRequestedFilter(&p, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+                };
+            }
+        }
+        let handler = webview2_com::WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                if let Ok(resp) = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new()) {
+                    let _ = args.SetResponse(&resp);
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        let _ = core.add_WebResourceRequested(&handler, &mut token);
+    });
+}
+
+#[cfg(not(windows))]
+fn install_blocker(_: &Webview) {}
+
 fn set_fps(wv: &Webview, fps: u32) {
     let _ = wv.eval(format!("window.__bgsFps&&window.__bgsFps({fps})"));
 }
@@ -169,9 +252,13 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
                 }
             }
         });
-    window
+    let wv = window
         .add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0)))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if options(app).ad_block {
+        install_blocker(&wv);
+    }
+    Ok(wv)
 }
 
 /// Recebe o estado desejado de cada tela e aplica só o que mudou.
@@ -252,14 +339,15 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
             other => return Err(format!("estado desconhecido: {other}")),
         }
         // Som só na tela ativa; FPS limitado nas telas sem foco.
-        let mute = !(t.state == "show" && t.active);
+        let opts = options(&app);
+        let mute = MUTE_ALL.load(Ordering::Relaxed) || !(t.state == "show" && t.active);
         if v.muted != Some(mute) {
             tune(&wv, None, Some(mute), None);
             v.muted = Some(mute);
         }
         let fps = match t.state.as_str() {
             "show" if t.active => 0,
-            "show" => fps_inactive(&app),
+            "show" => opts.inactive_fps,
             "background" => BACKGROUND_FPS,
             _ => v.fps,
         };
@@ -270,25 +358,60 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
                 m.insert(t.key.clone(), fps);
             }
         }
+        let quality = match t.state.as_str() {
+            "show" if t.active => Some(100),
+            "show" => Some(opts.inactive_quality),
+            "background" => Some(50),
+            _ => None,
+        };
+        if quality.is_some() && quality != v.raster {
+            let scale = app.get_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+            set_quality(&wv, quality.unwrap(), scale);
+            v.raster = quality;
+        }
         let state = match t.state.as_str() { "show" => "live", "background" => "background", "hide" => "parked", _ => "suspended" };
         out.push(Status { key: t.key.clone(), state: state.into() });
     }
     Ok(out)
 }
 
-#[derive(Default)]
-struct Settings(Mutex<u32>);
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+struct Options {
+    /// FPS das telas visíveis sem foco (0 = sem limite).
+    inactive_fps: u32,
+    /// Resolução das telas visíveis sem foco, em % (100, 75 ou 50).
+    inactive_quality: u32,
+    /// Bloquear anúncios e rastreadores nas telas criadas daqui em diante.
+    ad_block: bool,
+}
 
-fn fps_inactive(app: &AppHandle) -> u32 {
-    app.state::<Settings>().0.lock().map(|v| *v).unwrap_or(30)
+impl Default for Options {
+    fn default() -> Self {
+        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true }
+    }
+}
+
+#[derive(Default)]
+struct Settings(Mutex<Options>);
+
+fn options(app: &AppHandle) -> Options {
+    app.state::<Settings>().0.lock().map(|v| *v).unwrap_or_default()
 }
 
 #[tauri::command]
-fn set_inactive_fps(settings: State<Settings>, fps: u32) {
+fn set_options(settings: State<Settings>, options: Options) {
     if let Ok(mut v) = settings.0.lock() {
-        *v = fps.min(240);
+        *v = Options {
+            inactive_fps: options.inactive_fps.min(240),
+            inactive_quality: options.inactive_quality.clamp(25, 100),
+            ad_block: options.ad_block,
+        };
     }
 }
+
+/// Silenciar tudo (menu da bandeja).
+static MUTE_ALL: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
 async fn browser_action(app: AppHandle, key: String, action: String, url: Option<String>) -> Result<(), String> {
@@ -364,20 +487,70 @@ fn get_usage(monitor: State<Monitor>) -> Result<Usage, String> {
     Ok(Usage { ram_mb: ram as f64 / 1048576.0, cpu_percent: cpu / cores, processes: tree.len() })
 }
 
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let show = MenuItem::with_id(app, "show", "Mostrar Browser Gaming Suite", true, None::<&str>)?;
+    let mute = CheckMenuItem::with_id(app, "mute", "Silenciar tudo", true, false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Sair (fecha todos os jogos)", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &mute, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("main")
+        .tooltip("Browser Gaming Suite")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, e| match e.id.as_ref() {
+            "show" => show_main(app),
+            "mute" => {
+                let on = !MUTE_ALL.load(Ordering::Relaxed);
+                MUTE_ALL.store(on, Ordering::Relaxed);
+                let _ = app.emit_to(EventTarget::webview("ui"), "resync", on);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(Views::default())
         .manage(FpsMap::default())
-        .manage(Settings(Mutex::new(30)))
+        .manage(Settings::default())
         .manage(Monitor(Mutex::new(sysinfo::System::new())))
-        .invoke_handler(tauri::generate_handler![sync_views, set_inactive_fps, browser_action, get_config, save_config, get_usage])
+        .invoke_handler(tauri::generate_handler![sync_views, set_options, browser_action, get_config, save_config, get_usage])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Browser Gaming Suite")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 600.0)
                 .build()?;
+            // Fechar a janela só esconde: os jogos continuam rodando pela bandeja.
+            let w = window.clone();
+            window.on_window_event(move |e| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            });
+            tray(app.handle())?;
             let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
             window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
