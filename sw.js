@@ -1,7 +1,7 @@
 // Service worker: o "app shell" abre instantaneamente e funciona offline.
 // Só arquivos do próprio app são cacheados; os jogos (outras origens) nunca passam por aqui.
-const CACHE = 'bgs-shell-v0.2.1';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.mjs', 'model.mjs', 'frames.mjs', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'bgs-shell-v0.3.0';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.mjs', 'model.mjs', 'frames.mjs', 'native-pool.mjs', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));

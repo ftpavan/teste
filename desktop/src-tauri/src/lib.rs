@@ -1,0 +1,378 @@
+//! Browser Gaming Suite (desktop).
+//!
+//! Otimização principal: todas as telas de jogo são webviews filhas de UMA janela e usam
+//! a MESMA pasta de dados do WebView2. Cada conta recebe um perfil WebView2 próprio
+//! (`profile_identifier`), que isola cookies e login mas divide o processo do navegador,
+//! o processo de GPU e o serviço de rede. Antes, cada conta subia um Edge inteiro.
+
+use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{
+    AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, State, Url, Webview,
+    WebviewBuilder, WebviewUrl,
+};
+
+/// Precisam ser idênticos em todas as webviews que dividem a pasta de dados.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,MediaRouter \
+--disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability \
+--no-pings --disable-breakpad";
+const FPS_SCRIPT: &str = include_str!("fps.js");
+const BACKGROUND_FPS: u32 = 15;
+const OFFSCREEN: f64 = -30000.0;
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Target {
+    key: String,
+    url: String,
+    account: String,
+    /// show | background | hide | suspend | close
+    state: String,
+    rect: Option<Rect>,
+    #[serde(default)]
+    active: bool,
+}
+
+#[derive(Default)]
+struct View {
+    url: String,
+    applied: String,
+    rect: Option<Rect>,
+    muted: Option<bool>,
+    fps: u32,
+}
+
+#[derive(Default)]
+struct Views(Mutex<HashMap<String, View>>);
+
+#[derive(Serialize, Clone)]
+struct Status {
+    key: String,
+    state: String,
+}
+
+fn label(key: &str) -> String {
+    let safe: String = key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+        .collect();
+    format!("game-{safe}")
+}
+
+/// Perfil WebView2 estável por conta (os ids de conta são UUIDs).
+fn profile_id(account: &str) -> [u8; 16] {
+    if let Ok(u) = uuid::Uuid::parse_str(account) {
+        return *u.as_bytes();
+    }
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut out = [0u8; 16];
+    for (i, chunk) in out.chunks_mut(8).enumerate() {
+        let mut h = DefaultHasher::new();
+        (i, account).hash(&mut h);
+        chunk.copy_from_slice(&h.finish().to_le_bytes());
+    }
+    out
+}
+
+/// Ajustes do WebView2 que o Tauri não expõe.
+#[cfg(windows)]
+fn tune(wv: &Webview, low_memory: Option<bool>, mute: Option<bool>, suspend: Option<bool>) {
+    let _ = wv.with_webview(move |pw| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use windows::core::Interface;
+        let Ok(core) = pw.controller().CoreWebView2() else { return };
+        if let Some(low) = low_memory {
+            if let Ok(w) = core.cast::<ICoreWebView2_19>() {
+                let level = if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = w.SetMemoryUsageTargetLevel(level);
+            }
+        }
+        if let Some(m) = mute {
+            if let Ok(w) = core.cast::<ICoreWebView2_8>() {
+                let _ = w.SetIsMuted(m);
+            }
+        }
+        if let Some(s) = suspend {
+            if let Ok(w) = core.cast::<ICoreWebView2_3>() {
+                if s {
+                    let handler = webview2_com::TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = w.TrySuspend(&handler);
+                } else {
+                    let _ = w.Resume();
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn tune(_: &Webview, _: Option<bool>, _: Option<bool>, _: Option<bool>) {}
+
+fn set_fps(wv: &Webview, fps: u32) {
+    let _ = wv.eval(format!("window.__bgsFps&&window.__bgsFps({fps})"));
+}
+
+fn emit_status(app: &AppHandle, key: &str, state: &str) {
+    let _ = app.emit_to(
+        EventTarget::webview("ui"),
+        "frame-status",
+        Status { key: key.into(), state: state.into() },
+    );
+}
+
+fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
+    let url: Url = t.url.parse().map_err(|e| format!("URL inválida: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Só URLs http(s) são permitidas.".into());
+    }
+    let window = app.get_window("main").ok_or("janela principal não encontrada")?;
+    let key = t.key.clone();
+    let builder = WebviewBuilder::new(label(&t.key), WebviewUrl::External(url))
+        .additional_browser_args(BROWSER_ARGS)
+        .profile_identifier(profile_id(&t.account))
+        .initialization_script(FPS_SCRIPT)
+        .on_page_load(move |wv, payload| {
+            use tauri::webview::PageLoadEvent;
+            let app = wv.app_handle().clone();
+            match payload.event() {
+                PageLoadEvent::Started => emit_status(&app, &key, "loading"),
+                PageLoadEvent::Finished => {
+                    // O script de FPS reinicia a cada página: reaplica o limite atual.
+                    let fps = app.state::<Views>().0.lock().ok().and_then(|m| m.get(&key).map(|v| v.fps)).unwrap_or(0);
+                    if fps > 0 {
+                        set_fps(&wv, fps);
+                    }
+                    emit_status(&app, &key, "live");
+                }
+            }
+        });
+    window
+        .add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0)))
+        .map_err(|e| e.to_string())
+}
+
+/// Recebe o estado desejado de cada tela e aplica só o que mudou.
+#[tauri::command]
+fn sync_views(app: AppHandle, views: State<Views>, targets: Vec<Target>) -> Result<Vec<Status>, String> {
+    let mut map = views.0.lock().map_err(|e| e.to_string())?;
+    let wanted: std::collections::HashSet<&str> = targets.iter().filter(|t| t.state != "close").map(|t| t.key.as_str()).collect();
+    for key in map.keys().filter(|k| !wanted.contains(k.as_str())).cloned().collect::<Vec<_>>() {
+        if let Some(wv) = app.get_webview(&label(&key)) {
+            let _ = wv.close();
+        }
+        map.remove(&key);
+    }
+    let mut out = Vec::new();
+    for t in &targets {
+        if t.state == "close" {
+            continue;
+        }
+        let mut wv = app.get_webview(&label(&t.key));
+        if let (Some(w), Some(v)) = (&wv, map.get(&t.key)) {
+            if v.url != t.url {
+                let _ = w.close();
+                map.remove(&t.key);
+                wv = None;
+            }
+        }
+        let rect = t.rect.unwrap_or(Rect { x: OFFSCREEN, y: OFFSCREEN, width: 800.0, height: 600.0 });
+        let wv = match wv {
+            Some(w) => w,
+            None if t.state == "show" || t.state == "background" => {
+                let w = create(&app, t, rect)?;
+                map.insert(t.key.clone(), View { url: t.url.clone(), rect: Some(rect), ..Default::default() });
+                w
+            }
+            None => {
+                out.push(Status { key: t.key.clone(), state: "unloaded".into() });
+                continue;
+            }
+        };
+        let v = map.entry(t.key.clone()).or_default();
+        v.url = t.url.clone();
+        let was = std::mem::replace(&mut v.applied, t.state.clone());
+        match t.state.as_str() {
+            "show" => {
+                if v.rect != Some(rect) {
+                    let _ = wv.set_position(LogicalPosition::new(rect.x, rect.y));
+                    let _ = wv.set_size(LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0)));
+                    v.rect = Some(rect);
+                }
+                if was != "show" {
+                    let _ = wv.show();
+                    tune(&wv, Some(false), None, if was == "suspend" { Some(false) } else { None });
+                }
+            }
+            "background" => {
+                // Continua rodando (visível para o WebView2), mas fora da tela.
+                if was != "background" {
+                    let _ = wv.set_position(LogicalPosition::new(OFFSCREEN, OFFSCREEN));
+                    v.rect = None;
+                    let _ = wv.show();
+                    tune(&wv, Some(false), None, if was == "suspend" { Some(false) } else { None });
+                }
+            }
+            "hide" => {
+                if was != "hide" {
+                    let _ = wv.hide();
+                    tune(&wv, Some(true), None, if was == "suspend" { Some(false) } else { None });
+                }
+            }
+            "suspend" => {
+                if was != "suspend" {
+                    let _ = wv.hide();
+                    tune(&wv, Some(true), None, Some(true));
+                }
+            }
+            other => return Err(format!("estado desconhecido: {other}")),
+        }
+        // Som só na tela ativa; FPS limitado nas telas sem foco.
+        let mute = !(t.state == "show" && t.active);
+        if v.muted != Some(mute) {
+            tune(&wv, None, Some(mute), None);
+            v.muted = Some(mute);
+        }
+        let fps = match t.state.as_str() {
+            "show" if t.active => 0,
+            "show" => fps_inactive(&app),
+            "background" => BACKGROUND_FPS,
+            _ => v.fps,
+        };
+        if fps != v.fps {
+            set_fps(&wv, fps);
+            v.fps = fps;
+        }
+        let state = match t.state.as_str() { "show" => "live", "background" => "background", "hide" => "parked", _ => "suspended" };
+        out.push(Status { key: t.key.clone(), state: state.into() });
+    }
+    Ok(out)
+}
+
+#[derive(Default)]
+struct Settings(Mutex<u32>);
+
+fn fps_inactive(app: &AppHandle) -> u32 {
+    app.state::<Settings>().0.lock().map(|v| *v).unwrap_or(30)
+}
+
+#[tauri::command]
+fn set_inactive_fps(settings: State<Settings>, fps: u32) {
+    if let Ok(mut v) = settings.0.lock() {
+        *v = fps.min(240);
+    }
+}
+
+#[tauri::command]
+fn browser_action(app: AppHandle, key: String, action: String, url: Option<String>) -> Result<(), String> {
+    let wv = app.get_webview(&label(&key)).ok_or("Tela não carregada.")?;
+    match action.as_str() {
+        "back" => wv.eval("history.back()").map_err(|e| e.to_string()),
+        "forward" => wv.eval("history.forward()").map_err(|e| e.to_string()),
+        "reload" => wv.reload().map_err(|e| e.to_string()),
+        "home" => {
+            let url: Url = url.ok_or("URL ausente")?.parse().map_err(|e| format!("{e}"))?;
+            wv.navigate(url).map_err(|e| e.to_string())
+        }
+        "focus" => wv.set_focus().map_err(|e| e.to_string()),
+        _ => Err("ação desconhecida".into()),
+    }
+}
+
+fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("profiles.json"))
+}
+
+#[tauri::command]
+fn get_config(app: AppHandle) -> Result<Value, String> {
+    match fs::read_to_string(config_path(&app)?) {
+        Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string()),
+        Err(_) => Ok(Value::Null),
+    }
+}
+
+#[tauri::command]
+fn save_config(app: AppHandle, config: Value) -> Result<(), String> {
+    let path = config_path(&app)?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// RAM e CPU somadas do app e de todos os processos do WebView2 que ele abriu.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Usage {
+    ram_mb: f64,
+    cpu_percent: f32,
+    processes: usize,
+}
+
+struct Monitor(Mutex<sysinfo::System>);
+
+#[tauri::command]
+fn get_usage(monitor: State<Monitor>) -> Result<Usage, String> {
+    use sysinfo::{Pid, ProcessesToUpdate};
+    let mut sys = monitor.0.lock().map_err(|e| e.to_string())?;
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let me = Pid::from_u32(std::process::id());
+    let procs = sys.processes();
+    let mut tree = vec![me];
+    let mut i = 0;
+    while i < tree.len() {
+        let parent = tree[i];
+        tree.extend(procs.iter().filter(|(_, p)| p.parent() == Some(parent)).map(|(pid, _)| *pid));
+        i += 1;
+    }
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
+    let (mut ram, mut cpu) = (0u64, 0f32);
+    for pid in &tree {
+        if let Some(p) = procs.get(pid) {
+            ram += p.memory();
+            cpu += p.cpu_usage();
+        }
+    }
+    Ok(Usage { ram_mb: ram as f64 / 1048576.0, cpu_percent: cpu / cores, processes: tree.len() })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(Views::default())
+        .manage(Settings(Mutex::new(30)))
+        .manage(Monitor(Mutex::new(sysinfo::System::new())))
+        .invoke_handler(tauri::generate_handler![sync_views, set_inactive_fps, browser_action, get_config, save_config, get_usage])
+        .setup(|app| {
+            let window = tauri::window::WindowBuilder::new(app, "main")
+                .title("Browser Gaming Suite")
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(960.0, 600.0)
+                .build()?;
+            let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+            window.add_child(
+                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+                    .additional_browser_args(BROWSER_ARGS)
+                    .auto_resize(),
+                LogicalPosition::new(0.0, 0.0),
+                size,
+            )?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("erro ao iniciar o Browser Gaming Suite");
+}

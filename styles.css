@@ -193,3 +193,11 @@ small{display:block;margin-top:7px;font-size:11px;line-height:1.5;color:var(--mu
 
 .ext-status{font-size:10.5px;color:var(--muted);padding:0 10px}.ext-status.on{color:var(--accent)}
 .ext-box{margin:14px 0;padding:12px 14px;border-radius:10px;border:1px solid var(--line-2);background:rgba(255,255,255,.02)}.ext-box strong{font-size:13px}.ext-box .hint{margin:6px 0 0}.ext-box a{color:var(--accent)}.ext-box code{font-size:11px;background:var(--raise);padding:1px 5px;border-radius:4px}
+
+/* ---------- Desktop (Tauri) ---------- */
+.native-only{display:none}.native .native-only{display:block}.native .web-only{display:none}
+.native #fps{display:block;width:100%;margin-top:7px}
+.native .screen-header{cursor:pointer}
+.screen.active-screen{border-color:rgba(183,245,107,.45);box-shadow:0 0 0 1px rgba(183,245,107,.25),var(--shadow)}
+.screen.active-screen .screen-header strong::after{content:" · som";color:var(--accent);font-weight:500}
+.native .toast{bottom:auto;top:14px}

@@ -8,7 +8,7 @@ export const modes = {
 };
 
 export function initialConfig() {
-  return { version: 1, profiles: [], categories: [], selected: null, mode: 'balanced', layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile' };
+  return { version: 1, profiles: [], categories: [], selected: null, mode: 'balanced', layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile', inactiveFps: 30 };
 }
 
 export function normalizeConfig(raw) {
@@ -29,6 +29,7 @@ export function normalizeConfig(raw) {
   if (!['profile', 'overview'].includes(c.view)) c.view = 'profile';
   if (!c.profiles.some(p => p.id === c.selected)) c.selected = c.profiles[0]?.id || null;
   c.focused = Number.isInteger(c.focused) && c.focused >= 0 ? c.focused : 0;
+  c.inactiveFps = [0, 5, 15, 30, 60].includes(c.inactiveFps) ? c.inactiveFps : 30;
   c.residentCap = Number.isInteger(c.residentCap) && c.residentCap >= 0 ? Math.min(c.residentCap, 32) : 0;
   return c;
 }

@@ -1,0 +1,50 @@
+name: Desktop (Windows)
+
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Gerar instalador
+        working-directory: desktop/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+
+      - name: Enviar instalador como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-gaming-suite-windows
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+
+      - name: Publicar na release "desktop-latest"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-latest
+          name: Browser Gaming Suite – desktop (última versão)
+          prerelease: true
+          make_latest: false
+          body: Instalador gerado automaticamente a partir da branch main (commit ${{ github.sha }}).
+          files: desktop/src-tauri/target/release/bundle/nsis/*.exe

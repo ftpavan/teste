@@ -1,5 +1,10 @@
 import { initialConfig, normalizeConfig, validUrl, visibleAccounts, residentKeys, frameKey, overviewTiles, defaultCap, escapeHtml as esc, modes, moveProfile, removeCategory, uid, MAX_ACCOUNTS } from './model.mjs';
 import { createFramePool } from './frames.mjs';
+import { createNativePool } from './native-pool.mjs';
+
+const tauri = window.__TAURI__;
+const native = !!tauri;
+if (native) document.documentElement.classList.add('native');
 
 const $ = s => document.querySelector(s);
 const STORE = 'bgs-web';
@@ -18,20 +23,20 @@ function load() {
 let saveHandle = 0;
 const idle = window.requestIdleCallback || (fn => setTimeout(fn, 200));
 function persist() {
+  if (native) { clearTimeout(saveHandle); saveHandle = setTimeout(() => { saveHandle = 0; tauri.core.invoke('save_config', { config }).catch(e => toast(`Não foi possível salvar os perfis: ${e}`, true)); }, 400); return; }
   if (saveHandle) return;
   saveHandle = idle(() => { saveHandle = 0; try { localStorage.setItem(STORE, JSON.stringify(config)); } catch (e) { toast('Não foi possível salvar: armazenamento cheio ou bloqueado.', true); } }, { timeout: 1000 });
 }
 // Grava imediatamente ao sair só se houver alteração pendente (não sobrescreve outra aba).
-addEventListener('pagehide', () => { if (!saveHandle) return; (window.cancelIdleCallback || clearTimeout)(saveHandle); saveHandle = 0; try { localStorage.setItem(STORE, JSON.stringify(config)); } catch {} });
+addEventListener('pagehide', () => { if (!saveHandle || native) return; (window.cancelIdleCallback || clearTimeout)(saveHandle); saveHandle = 0; try { localStorage.setItem(STORE, JSON.stringify(config)); } catch {} });
 
 // ---------- Pool de telas ----------
 const statusText = { queued: 'Na fila para carregar…', loading: 'Carregando…', live: 'Ativa', background: 'Ativa em segundo plano', parked: 'Congelada (sem renderizar)', unloaded: 'Descarregada (abre ao mostrar)', stopped: 'Parada' };
-let badgeRaf = 0;
-const pool = createFramePool({
-  layer: $('#frame-layer'),
-  clipTo: $('#screens'),
-  onStatus: () => { if (!badgeRaf) badgeRaf = requestAnimationFrame(() => { badgeRaf = 0; updateBadges(); }); }
-});
+let badgeRaf = 0, usageText = '';
+const onStatus = () => { if (!badgeRaf) badgeRaf = requestAnimationFrame(() => { badgeRaf = 0; updateBadges(); }); };
+const pool = native
+  ? createNativePool({ invoke: tauri.core.invoke, listen: tauri.event.listen, clipTo: $('#screens'), onStatus, onError: e => toast(String(e), true) })
+  : createFramePool({ layer: $('#frame-layer'), clipTo: $('#screens'), onStatus });
 const capValue = () => config.residentCap || deviceCap;
 
 // Na visão geral, só os cartões que estão na área visível (rolagem) recebem iframe.
@@ -56,6 +61,15 @@ function syncFrames() {
   for (const prof of config.profiles) if (prof.running) for (const a of prof.accounts) resident.set(frameKey(prof, a), prof.url);
   pool.sync({ visible, resident, mode: config.mode, cap: capValue() });
   updateBadges();
+  markActive();
+}
+
+// Tela ativa: recebe som e FPS cheio; as outras ficam mudas e com FPS limitado (desktop).
+function markActive() {
+  if (!native) return;
+  const visible = [...document.querySelectorAll('.screen-content.webview-host')].map(el => el.dataset.key);
+  const act = visible.includes(pool.active) ? pool.active : visible[0];
+  for (const el of document.querySelectorAll('.screen')) el.classList.toggle('active-screen', visible.length > 1 && el.querySelector('.screen-content')?.dataset.key === act);
 }
 
 function updateBadges() {
@@ -76,9 +90,10 @@ function updateBadges() {
   const running = config.profiles.filter(p => p.running);
   const total = running.reduce((n, p) => n + p.accounts.length, 0);
   $('#overview-count').textContent = running.length ? `${running.length} ${running.length === 1 ? 'perfil' : 'perfis'} · ${total} tela${total === 1 ? '' : 's'}` : 'Nenhum perfil iniciado';
+  if (native) $('#ext-status').textContent = 'Clique no título de uma tela para dar som e FPS cheio a ela';
   const n = pool.count();
-  $('#resident-count').textContent = `${n} tela${n === 1 ? '' : 's'} na memória`;
-  $('#ext-status').textContent = hasExt() ? 'Extensão ativa: sites bloqueados liberados' : 'Extensão não instalada';
+  $('#resident-count').textContent = native && usageText ? `${n} tela${n === 1 ? '' : 's'} · ${usageText}` : `${n} tela${n === 1 ? '' : 's'} na memória`;
+  if (!native) $('#ext-status').textContent = hasExt() ? 'Extensão ativa: sites bloqueados liberados' : 'Extensão não instalada';
   $('#ext-status').classList.toggle('on', hasExt());
 }
 
@@ -136,11 +151,11 @@ function renderScreens(p) {
   $('#screens').className = `screens count-${accounts.length}`;
   $('#screens').innerHTML = accounts.map(a => {
     const i = p.accounts.indexOf(a), k = esc(frameKey(p, a)), on = live.includes(a);
-    const actions = p.running ? `<button data-action="reload" data-key="${k}" title="Recarregar na URL do jogo">↻</button><button data-action="window" data-key="${k}" title="Abrir numa janela própria (para sites que bloqueiam incorporação)">↗</button><button data-action="fullscreen" data-key="${k}" title="Tela cheia">⤢</button>` : '';
+    const actions = p.running && native ? `<button data-action="back" data-key="${k}" title="Voltar">←</button><button data-action="forward" data-key="${k}" title="Avançar">→</button><button data-action="reload" data-key="${k}" title="Recarregar">↻</button><button data-action="home" data-key="${k}" data-url="${esc(p.url)}" title="Voltar à URL do jogo">⌂</button>` : p.running ? `<button data-action="reload" data-key="${k}" title="Recarregar na URL do jogo">↻</button><button data-action="window" data-key="${k}" title="Abrir numa janela própria (para sites que bloqueiam incorporação)">↗</button><button data-action="fullscreen" data-key="${k}" title="Tela cheia">⤢</button>` : '';
     return `<article class="screen"><div class="screen-header"><div><i class="${p.running ? 'online' : ''}"></i><strong>${esc(a.name)}</strong><span>${host}</span></div><div class="screen-actions">${actions}${config.layout === 'grid' && p.accounts.length > 1 ? `<button data-focus="${i}" title="Ver individualmente">⛶</button>` : ''}</div></div>`
       + `<div class="screen-content ${on ? 'webview-host' : ''}" data-key="${k}" data-url="${esc(p.url)}"><div class="screen-placeholder"><div class="screen-number">0${i + 1}</div>`
       + `<h3>${p.running ? (config.visualsHidden ? 'Tela oculta' : '<span data-status="' + k + '"></span>') : 'Tela pronta'}</h3>`
-      + `<p>${p.running ? (config.visualsHidden ? 'Clique em Mostrar telas para voltar.' : (hasExt() ? 'Se a tela ficar em branco, use ↗ para abrir numa janela.' : 'Se o site "recusar a conexão", instale a extensão Liberar telas (Preferências) ou use ↗.')) : 'Inicie o perfil para abrir o jogo.'}</p></div></div></article>`;
+      + `<p>${p.running ? (config.visualsHidden ? 'Clique em Mostrar telas para voltar.' : (native ? 'A tela do jogo aparece aqui assim que carregar.' : hasExt() ? 'Se a tela ficar em branco, use ↗ para abrir numa janela.' : 'Se o site "recusar a conexão", instale a extensão Liberar telas (Preferências) ou use ↗.')) : 'Inicie o perfil para abrir o jogo.'}</p></div></div></article>`;
   }).join('');
 }
 
@@ -179,8 +194,11 @@ function favicon(p) {
   const initials = esc(p.name.slice(0, 2).toUpperCase());
   let origin = '';
   try { origin = new URL(p.url).origin; } catch {}
-  return `<img class="profile-icon" src="${esc(origin)}/favicon.ico" alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${initials.replace(/'/g, '')}'))">`;
+  return `<img class="profile-icon" src="${esc(origin)}/favicon.ico" alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer" data-fallback="${initials}">`;
 }
+
+// Ícone indisponível: troca pelas iniciais (sem handler inline, compatível com CSP).
+document.addEventListener('error', e => { const img = e.target; if (img instanceof HTMLImageElement && img.dataset.fallback) img.replaceWith(document.createTextNode(img.dataset.fallback)); }, true);
 
 // ---------- Eventos (delegação: poucos listeners, nada a recriar a cada render) ----------
 $('#profiles').addEventListener('click', e => {
@@ -216,8 +234,15 @@ $('#screens').addEventListener('click', async e => {
   if (e.target.closest('[data-start-all]')) return change(() => config.profiles.forEach(p => p.running = true));
   const f = e.target.closest('[data-focus]');
   if (f) return change(() => { config.layout = 'single'; config.focused = Number(f.dataset.focus); });
-  const b = e.target.closest('[data-action]'); if (!b) return;
+  const b = e.target.closest('[data-action]');
+  if (!b) {
+    const head = e.target.closest('.screen-header');
+    const k = head?.parentElement.querySelector('.screen-content')?.dataset.key;
+    if (native && k) { pool.setActive(k); markActive(); pool.action(k, 'focus').catch(() => {}); }
+    return;
+  }
   const key = b.dataset.key, p = current();
+  if (native && b.dataset.action !== 'reload') { pool.action(key, b.dataset.action, b.dataset.url).catch(e => toast(String(e), true)); return; }
   if (b.dataset.action === 'reload') pool.reload(key);
   if (b.dataset.action === 'fullscreen') { try { await pool.fullscreen(key); } catch { toast('Tela cheia indisponível para esta tela.', true); } }
   const url = b.dataset.url || p?.url;
@@ -237,8 +262,10 @@ addEventListener('keydown', e => {
 });
 
 // ---------- Diálogos ----------
-function openDialog(d) { d.showModal(); }
+// No desktop, as telas nativas ficam por cima da interface: são escondidas enquanto um diálogo está aberto.
+function openDialog(d) { d.showModal(); pool.setOverlay?.(true); }
 function closeDialog(d) { d.close(); }
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => { if (!document.querySelector('dialog[open]')) pool.setOverlay?.(false); }));
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => closeDialog(b.closest('dialog')));
 
 function accountFields() {
@@ -314,6 +341,7 @@ $('#run-all').onclick = () => change(() => { const start = config.profiles.some(
 $('#run').onclick = () => change(() => { const p = current(); if (p) p.running = !p.running; });
 
 $('#settings').onclick = () => {
+  if ($('#fps')) $('#fps').value = String(config.inactiveFps ?? 30);
   $('#restore').checked = config.restore;
   $('#cap').value = config.residentCap || '';
   $('#cap').placeholder = String(deviceCap);
@@ -323,7 +351,8 @@ $('#settings').onclick = () => {
 };
 $('#save-settings').onclick = () => {
   const cap = Number($('#cap').value);
-  change(() => { config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
+  const fps = Number($('#fps')?.value ?? 30);
+  change(() => { config.inactiveFps = fps; config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
   closeDialog($('#settings-dialog'));
 };
 $('#export').onclick = () => {
@@ -352,8 +381,34 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && config.mode === 'eco') hiddenTimer = setTimeout(() => { pool.trim(); updateBadges(); }, 120000);
 });
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+// ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
+if (native) {
+  $('.brand > div > span').textContent = 'SUITE / DESKTOP';
+  $('#app-version').textContent = 'v0.3.0 desktop';
+  $('#accounts-hint').textContent = 'Cada tela tem login próprio (perfil isolado do WebView2), mas todas dividem o mesmo processo do navegador, o que economiza memória.';
+  try {
+    const saved = await tauri.core.invoke('get_config');
+    if (saved) { config = normalizeConfig(saved); if (!config.restore) config.profiles.forEach(p => p.running = false); }
+    else persist(); // primeira execução: grava o que veio do armazenamento local
+  } catch (e) { toast(`Não foi possível ler os perfis: ${e}`, true); }
+  const applyFps = () => tauri.core.invoke('set_inactive_fps', { fps: config.inactiveFps ?? 30 }).catch(() => {});
+  applyFps();
+  $('#save-settings').addEventListener('click', applyFps);
+  const usage = async () => {
+    if (document.hidden) return;
+    try {
+      const u = await tauri.core.invoke('get_usage');
+      const ram = u.ramMb >= 1024 ? (u.ramMb / 1024).toFixed(1) + ' GB' : Math.round(u.ramMb) + ' MB';
+      usageText = `RAM ${ram} · CPU ${u.cpuPercent.toFixed(0)}%`;
+      updateBadges();
+      $('#engine').title = `App inteiro, incluindo ${u.processes} processos do WebView2`;
+    } catch {}
+  };
+  setInterval(usage, 4000); usage();
 }
 
 render();

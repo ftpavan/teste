@@ -10,6 +10,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="modulepreload" href="model.mjs">
 <link rel="modulepreload" href="frames.mjs">
+<link rel="modulepreload" href="native-pool.mjs">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="app.mjs"></script>
 </head>
@@ -24,7 +25,7 @@
     <div class="engine" id="engine" title="Telas carregadas na memória agora"><i></i> <span id="resident-count">0 telas carregadas</span></div>
     <div id="ext-status" class="ext-status"></div>
     <button id="settings" class="text-button">⚙ Preferências de sessão</button>
-    <p>Browser Gaming Suite <span>v0.2.1 web</span></p>
+    <p>Browser Gaming Suite <span id="app-version">v0.3.0 web</span></p>
   </div>
 </aside>
 <main>
@@ -45,16 +46,17 @@
   <label>URL do jogo<input name="url" type="url" required placeholder="https://jogo.exemplo.com"><small>Alguns sites bloqueiam ser abertos dentro de outra página. Nesse caso use ↗ para abrir a tela numa janela própria.</small></label>
   <div class="account-heading"><label>Telas</label><button type="button" id="add-account" class="text-button">＋ Adicionar tela</button></div>
   <div id="account-fields"></div>
-  <p class="hint">No navegador, todas as telas do mesmo site compartilham o mesmo login (cookies). Para contas diferentes ao mesmo tempo, use o modo de múltiplas sessões do jogo, se houver, ou abra cada conta num perfil diferente do navegador.</p>
+  <p class="hint" id="accounts-hint">No navegador, todas as telas do mesmo site compartilham o mesmo login (cookies). Para contas diferentes ao mesmo tempo, use o modo de múltiplas sessões do jogo, se houver, ou abra cada conta num perfil diferente do navegador.</p>
   <div class="dialog-actions"><button type="button" id="delete-profile" class="danger hidden">Excluir perfil</button><button type="button" data-close class="outline">Cancelar</button><button type="submit" class="primary">Salvar perfil</button></div>
 </form></dialog>
 
 <dialog id="settings-dialog"><div class="dialog-heading"><div><span class="eyebrow">PERSISTÊNCIA E MEMÓRIA</span><h2>Preferências de sessão</h2></div><button data-close class="icon-button" aria-label="Fechar">✕</button></div>
   <label class="check"><input id="restore" type="checkbox"> Restaurar perfis iniciados ao abrir o aplicativo</label>
   <p class="hint">Na restauração, as telas só são carregadas quando aparecem, para o aplicativo abrir rápido mesmo com muitos perfis.</p>
+  <label class="field native-only">FPS das telas sem foco<select id="fps"><option value="0">Sem limite</option><option value="60">60 fps</option><option value="30">30 fps</option><option value="15">15 fps</option><option value="5">5 fps</option></select><small>A tela ativa sempre roda no FPS normal. Limitar as outras reduz bastante o uso de CPU e GPU.</small></label>
   <label class="field">Limite de telas carregadas (modo Equilibrado)<input id="cap" type="number" min="0" max="32"><small id="cap-hint"></small></label>
   <p class="hint" id="mode-hint"></p>
-  <div class="ext-box"><strong>Sites que recusam conectar</strong><p class="hint">Alguns sites proíbem ser abertos dentro de outra página. A extensão <b>Liberar telas</b> remove esse bloqueio só nas telas deste app. Baixe a pasta <a href="https://github.com/ftpavan/teste/tree/main/extensao" target="_blank" rel="noopener">extensao</a>, abra <code>chrome://extensions</code> (ou <code>edge://extensions</code>), ative o Modo do desenvolvedor e clique em Carregar sem compactação.</p></div>
+  <div class="ext-box web-only"><strong>Sites que recusam conectar</strong><p class="hint">Alguns sites proíbem ser abertos dentro de outra página. A extensão <b>Liberar telas</b> remove esse bloqueio só nas telas deste app. Baixe a pasta <a href="https://github.com/ftpavan/teste/tree/main/extensao" target="_blank" rel="noopener">extensao</a>, abra <code>chrome://extensions</code> (ou <code>edge://extensions</code>), ative o Modo do desenvolvedor e clique em Carregar sem compactação.</p></div>
   <div class="settings-row"><button id="export" type="button" class="outline">⇩ Exportar perfis</button><button id="import" type="button" class="outline">⇧ Importar perfis</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
   <div class="dialog-actions"><button data-close class="outline">Cancelar</button><button id="save-settings" class="primary">Salvar preferências</button></div>
 </dialog>

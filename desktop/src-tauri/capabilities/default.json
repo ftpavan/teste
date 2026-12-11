@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Interface do app (só a webview local 'ui'; as telas dos jogos não têm acesso).",
+  "webviews": [
+    "ui"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}
