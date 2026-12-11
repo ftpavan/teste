@@ -78,6 +78,8 @@ function updateBadges() {
   $('#overview-count').textContent = running.length ? `${running.length} ${running.length === 1 ? 'perfil' : 'perfis'} · ${total} tela${total === 1 ? '' : 's'}` : 'Nenhum perfil iniciado';
   const n = pool.count();
   $('#resident-count').textContent = `${n} tela${n === 1 ? '' : 's'} na memória`;
+  $('#ext-status').textContent = hasExt() ? 'Extensão ativa: sites bloqueados liberados' : 'Extensão não instalada';
+  $('#ext-status').classList.toggle('on', hasExt());
 }
 
 // ---------- UI ----------
@@ -85,6 +87,7 @@ function toast(message, error = false) {
   const t = $('#toast'); t.textContent = message; t.classList.remove('hidden'); t.classList.toggle('error', error);
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add('hidden'), 6500);
 }
+const hasExt = () => document.documentElement.dataset.bgsExt === '1';
 const current = () => config.profiles.find(p => p.id === config.selected);
 
 function change(fn) {
@@ -137,7 +140,7 @@ function renderScreens(p) {
     return `<article class="screen"><div class="screen-header"><div><i class="${p.running ? 'online' : ''}"></i><strong>${esc(a.name)}</strong><span>${host}</span></div><div class="screen-actions">${actions}${config.layout === 'grid' && p.accounts.length > 1 ? `<button data-focus="${i}" title="Ver individualmente">⛶</button>` : ''}</div></div>`
       + `<div class="screen-content ${on ? 'webview-host' : ''}" data-key="${k}" data-url="${esc(p.url)}"><div class="screen-placeholder"><div class="screen-number">0${i + 1}</div>`
       + `<h3>${p.running ? (config.visualsHidden ? 'Tela oculta' : '<span data-status="' + k + '"></span>') : 'Tela pronta'}</h3>`
-      + `<p>${p.running ? (config.visualsHidden ? 'Clique em Mostrar telas para voltar.' : 'Se a tela ficar em branco, o site pode bloquear incorporação: use ↗.') : 'Inicie o perfil para abrir o jogo.'}</p></div></div></article>`;
+      + `<p>${p.running ? (config.visualsHidden ? 'Clique em Mostrar telas para voltar.' : (hasExt() ? 'Se a tela ficar em branco, use ↗ para abrir numa janela.' : 'Se o site "recusar a conexão", instale a extensão Liberar telas (Preferências) ou use ↗.')) : 'Inicie o perfil para abrir o jogo.'}</p></div></div></article>`;
   }).join('');
 }
 

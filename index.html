@@ -22,8 +22,9 @@
   <nav id="profiles" aria-label="Perfis de jogos"></nav>
   <div class="sidebar-bottom">
     <div class="engine" id="engine" title="Telas carregadas na memória agora"><i></i> <span id="resident-count">0 telas carregadas</span></div>
+    <div id="ext-status" class="ext-status"></div>
     <button id="settings" class="text-button">⚙ Preferências de sessão</button>
-    <p>Browser Gaming Suite <span>v0.2.0 web</span></p>
+    <p>Browser Gaming Suite <span>v0.2.1 web</span></p>
   </div>
 </aside>
 <main>
@@ -53,6 +54,7 @@
   <p class="hint">Na restauração, as telas só são carregadas quando aparecem, para o aplicativo abrir rápido mesmo com muitos perfis.</p>
   <label class="field">Limite de telas carregadas (modo Equilibrado)<input id="cap" type="number" min="0" max="32"><small id="cap-hint"></small></label>
   <p class="hint" id="mode-hint"></p>
+  <div class="ext-box"><strong>Sites que recusam conectar</strong><p class="hint">Alguns sites proíbem ser abertos dentro de outra página. A extensão <b>Liberar telas</b> remove esse bloqueio só nas telas deste app. Baixe a pasta <a href="https://github.com/ftpavan/teste/tree/main/extensao" target="_blank" rel="noopener">extensao</a>, abra <code>chrome://extensions</code> (ou <code>edge://extensions</code>), ative o Modo do desenvolvedor e clique em Carregar sem compactação.</p></div>
   <div class="settings-row"><button id="export" type="button" class="outline">⇩ Exportar perfis</button><button id="import" type="button" class="outline">⇧ Importar perfis</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
   <div class="dialog-actions"><button data-close class="outline">Cancelar</button><button id="save-settings" class="primary">Salvar preferências</button></div>
 </dialog>

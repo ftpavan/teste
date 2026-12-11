@@ -190,3 +190,6 @@ small{display:block;margin-top:7px;font-size:11px;line-height:1.5;color:var(--mu
 .overview-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;border:1px dashed var(--line-2);border-radius:var(--r-lg);padding:30px}
 .overview-empty h3{margin:4px 0 6px;font-size:18px}.overview-empty p{margin:0 0 18px;color:var(--muted);font-size:13px}
 .orb.small{width:60px;height:60px;font-size:28px;border-radius:18px;margin-bottom:16px}
+
+.ext-status{font-size:10.5px;color:var(--muted);padding:0 10px}.ext-status.on{color:var(--accent)}
+.ext-box{margin:14px 0;padding:12px 14px;border-radius:10px;border:1px solid var(--line-2);background:rgba(255,255,255,.02)}.ext-box strong{font-size:13px}.ext-box .hint{margin:6px 0 0}.ext-box a{color:var(--accent)}.ext-box code{font-size:11px;background:var(--raise);padding:1px 5px;border-radius:4px}

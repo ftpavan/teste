@@ -37,3 +37,9 @@ modos de recursos (Desempenho, Equilibrado, Economia), restaurar perfis iniciado
   Safari e Firefox bloqueiam cookies de terceiros, então logins dentro do iframe podem falhar neles; Chrome/Edge funcionam melhor.
 - **Macros**, voltar/avançar, limpar cache e medição de RAM/CPU por perfil dependem de acesso ao conteúdo de outro site, o que o navegador proíbe.
   O painel mostra em vez disso quantas telas estão ativas, congeladas ou descarregadas.
+
+## Extensão "Liberar telas" (pasta `extensao/`)
+Sites que mandam `X-Frame-Options` ou `CSP frame-ancestors` "recusam a conexão" dentro de um iframe. A extensão (Chrome/Edge, Manifest V3)
+remove esses cabeçalhos **apenas em iframes abertos pelo app** (ftpavan.github.io, localhost, 127.0.0.1); navegação normal não é afetada.
+Instalação: `chrome://extensions` → Modo do desenvolvedor → Carregar sem compactação → selecione a pasta `extensao`.
+O app mostra na barra lateral se a extensão está ativa. Ela não resolve cookies de terceiros bloqueados (veja a nota sobre login).

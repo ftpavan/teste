@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Browser Gaming Suite – Liberar telas",
+  "version": "1.0.0",
+  "description": "Permite que sites de jogos abram dentro das telas do Browser Gaming Suite web. Só age em telas abertas pelo app.",
+  "permissions": ["declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "declarative_net_request": { "rule_resources": [{ "id": "frames", "enabled": true, "path": "rules.json" }] },
+  "content_scripts": [{
+    "matches": ["https://ftpavan.github.io/*", "http://localhost/*", "http://127.0.0.1/*"],
+    "js": ["marca.js"],
+    "run_at": "document_start"
+  }],
+  "icons": { "128": "icon128.png" }
+}
