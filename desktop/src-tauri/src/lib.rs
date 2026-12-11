@@ -150,6 +150,10 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
         .additional_browser_args(BROWSER_ARGS)
         .profile_identifier(profile_id(&t.account))
         .initialization_script(FPS_SCRIPT)
+        // Sem isto o wry recusa todo window.open, e os logins por pop-up (Google, Facebook,
+        // Discord…) não abrem. Allow usa a janela pop-up padrão do WebView2, no mesmo perfil
+        // da conta e com window.opener funcionando, que é o que o login precisa.
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Allow)
         .on_page_load(move |wv, payload| {
             use tauri::webview::PageLoadEvent;
             let app = wv.app_handle().clone();
