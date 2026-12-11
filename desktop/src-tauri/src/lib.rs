@@ -55,6 +55,11 @@ struct View {
 #[derive(Default)]
 struct Views(Mutex<HashMap<String, View>>);
 
+/// FPS atual de cada tela, separado de `Views`: é lido no carregamento de página (thread
+/// principal) e nunca fica travado enquanto a thread principal é chamada.
+#[derive(Default)]
+struct FpsMap(Mutex<HashMap<String, u32>>);
+
 #[derive(Serialize, Clone)]
 struct Status {
     key: String,
@@ -152,7 +157,7 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
                 PageLoadEvent::Started => emit_status(&app, &key, "loading"),
                 PageLoadEvent::Finished => {
                     // O script de FPS reinicia a cada página: reaplica o limite atual.
-                    let fps = app.state::<Views>().0.lock().ok().and_then(|m| m.get(&key).map(|v| v.fps)).unwrap_or(0);
+                    let fps = app.state::<FpsMap>().0.lock().ok().and_then(|m| m.get(&key).copied()).unwrap_or(0);
                     if fps > 0 {
                         set_fps(&wv, fps);
                     }
@@ -166,8 +171,10 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
 }
 
 /// Recebe o estado desejado de cada tela e aplica só o que mudou.
+/// Precisa ser `async`: comandos síncronos rodam na thread principal, e criar uma webview
+/// a partir dela trava o app no Windows (a criação espera a própria thread principal).
 #[tauri::command]
-fn sync_views(app: AppHandle, views: State<Views>, targets: Vec<Target>) -> Result<Vec<Status>, String> {
+async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target>) -> Result<Vec<Status>, String> {
     let mut map = views.0.lock().map_err(|e| e.to_string())?;
     let wanted: std::collections::HashSet<&str> = targets.iter().filter(|t| t.state != "close").map(|t| t.key.as_str()).collect();
     for key in map.keys().filter(|k| !wanted.contains(k.as_str())).cloned().collect::<Vec<_>>() {
@@ -255,6 +262,9 @@ fn sync_views(app: AppHandle, views: State<Views>, targets: Vec<Target>) -> Resu
         if fps != v.fps {
             set_fps(&wv, fps);
             v.fps = fps;
+            if let Ok(mut m) = app.state::<FpsMap>().0.lock() {
+                m.insert(t.key.clone(), fps);
+            }
         }
         let state = match t.state.as_str() { "show" => "live", "background" => "background", "hide" => "parked", _ => "suspended" };
         out.push(Status { key: t.key.clone(), state: state.into() });
@@ -277,7 +287,7 @@ fn set_inactive_fps(settings: State<Settings>, fps: u32) {
 }
 
 #[tauri::command]
-fn browser_action(app: AppHandle, key: String, action: String, url: Option<String>) -> Result<(), String> {
+async fn browser_action(app: AppHandle, key: String, action: String, url: Option<String>) -> Result<(), String> {
     let wv = app.get_webview(&label(&key)).ok_or("Tela não carregada.")?;
     match action.as_str() {
         "back" => wv.eval("history.back()").map_err(|e| e.to_string()),
@@ -354,6 +364,7 @@ fn get_usage(monitor: State<Monitor>) -> Result<Usage, String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(Views::default())
+        .manage(FpsMap::default())
         .manage(Settings(Mutex::new(30)))
         .manage(Monitor(Mutex::new(sysinfo::System::new())))
         .invoke_handler(tauri::generate_handler![sync_views, set_inactive_fps, browser_action, get_config, save_config, get_usage])
