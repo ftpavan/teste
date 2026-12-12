@@ -72,6 +72,21 @@ function markActive() {
   for (const el of document.querySelectorAll('.screen')) el.classList.toggle('active-screen', visible.length > 1 && el.querySelector('.screen-content')?.dataset.key === act);
 }
 
+// Avisos do vigia (tela parada / pedindo login), por chave de tela.
+let health = new Map();
+const healthText = h => h.login ? 'Pedindo login' : h.frozenMin ? `Parada há ${h.frozenMin} min` : '';
+function applyHealth() {
+  for (const el of document.querySelectorAll('.screen')) {
+    const key = el.querySelector('.screen-content')?.dataset.key;
+    const text = key && health.has(key) ? healthText(health.get(key)) : '';
+    el.classList.toggle('has-alert', !!text);
+    let b = el.querySelector('.screen-header .health');
+    if (!text) { b?.remove(); continue; }
+    if (!b) { b = document.createElement('b'); b.className = 'health'; el.querySelector('.screen-header > div')?.append(b); }
+    b.textContent = '⚠ ' + text;
+  }
+}
+
 function updateBadges() {
   for (const el of document.querySelectorAll('[data-status]')) {
     const st = pool.state(el.dataset.status);
@@ -85,12 +100,14 @@ function updateBadges() {
     const keys = prof.accounts.map(a => frameKey(prof, a));
     const loaded = keys.filter(k => pool.has(k)).length;
     const active = keys.filter(k => ['live', 'background', 'loading'].includes(pool.state(k))).length;
-    el.textContent = `${active} ativa${active === 1 ? '' : 's'} · ${loaded}/${keys.length} na memória`;
+    const alerts = keys.filter(k => health.has(k)).length;
+    el.closest('.profile')?.classList.toggle('has-alert', alerts > 0);
+    el.textContent = alerts ? `⚠ ${alerts} com alerta · ${active} ativa${active === 1 ? '' : 's'}` : `${active} ativa${active === 1 ? '' : 's'} · ${loaded}/${keys.length} na memória`;
   }
   const running = config.profiles.filter(p => p.running);
   const total = running.reduce((n, p) => n + p.accounts.length, 0);
   $('#overview-count').textContent = running.length ? `${running.length} ${running.length === 1 ? 'perfil' : 'perfis'} · ${total} tela${total === 1 ? '' : 's'}` : 'Nenhum perfil iniciado';
-  if (native) pushMonitorMeta();
+  if (native) { pushMonitorMeta(); applyHealth(); }
   if (native) $('#ext-status').textContent = 'Clique no título de uma tela para dar som e FPS cheio a ela';
   const n = pool.count();
   $('#resident-count').textContent = native && usageText ? `${n} tela${n === 1 ? '' : 's'} · ${usageText}` : `${n} tela${n === 1 ? '' : 's'} na memória`;
@@ -374,6 +391,7 @@ $('#settings').onclick = () => {
   if ($('#fps')) $('#fps').value = String(config.inactiveFps ?? 30);
   if ($('#quality')) $('#quality').value = String(config.inactiveQuality ?? 75);
   if ($('#adblock')) $('#adblock').checked = config.adBlock !== false;
+  if ($('#watch')) { $('#watch').checked = config.watch !== false; $('#freeze').value = String(config.freezeMinutes ?? 10); $('#auto-reload').checked = !!config.autoReload; }
   $('#restore').checked = config.restore;
   $('#cap').value = config.residentCap || '';
   $('#cap').placeholder = String(deviceCap);
@@ -392,7 +410,8 @@ $('#save-settings').onclick = async () => {
   const cap = Number($('#cap').value);
   const fps = Number($('#fps')?.value ?? 30), quality = Number($('#quality')?.value ?? 75), adBlock = $('#adblock')?.checked ?? true;
   if (native && adBlock !== config.adBlock) toast('O bloqueador vale para telas abertas a partir de agora. Recarregue as telas (↻) para aplicar.');
-  change(() => { config.inactiveFps = fps; config.inactiveQuality = quality; config.adBlock = adBlock; config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
+  const watch = $('#watch')?.checked ?? true, freezeMinutes = Number($('#freeze')?.value ?? 10), autoReload = $('#auto-reload')?.checked ?? false;
+  change(() => { config.inactiveFps = fps; config.inactiveQuality = quality; config.adBlock = adBlock; config.watch = watch; config.freezeMinutes = freezeMinutes; config.autoReload = autoReload; config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
   closeDialog($('#settings-dialog'));
 };
 $('#export').onclick = () => {
@@ -428,18 +447,33 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.5.0 desktop';
+  $('#app-version').textContent = 'v0.6.0 desktop';
   $('#accounts-hint').textContent = 'Cada tela tem login próprio (perfil isolado do WebView2), mas todas dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');
     if (saved) { config = normalizeConfig(saved); if (!config.restore) config.profiles.forEach(p => p.running = false); }
     else persist(); // primeira execução: grava o que veio do armazenamento local
   } catch (e) { toast(`Não foi possível ler os perfis: ${e}`, true); }
-  const applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock } }).catch(() => {});
+  const applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock, watch: config.watch, freezeMinutes: config.freezeMinutes, autoReload: config.autoReload } }).catch(() => {});
   applyOptions();
   $('#save-settings').addEventListener('click', () => { applyOptions(); pool.force?.(); });
   // "Silenciar tudo" na bandeja: reaplica o som de todas as telas.
   tauri.event.listen('resync', ({ payload }) => { pool.force?.(); toast(payload ? 'Todas as telas silenciadas.' : 'Som reativado na tela ativa.'); });
+  // Vigia: avisos novos viram um aviso na tela; o celular também mostra.
+  const nameOf = key => { for (const p of config.profiles) for (const a of p.accounts) if (frameKey(p, a) === key) return `${a.name} (${p.name})`; return 'Uma tela'; };
+  const onHealth = list => {
+    const next = new Map(list.map(h => [h.key, h]));
+    for (const [k, h] of next) {
+      const before = health.get(k);
+      if (!before || (h.login && !before.login)) toast(`⚠ ${nameOf(k)}: ${h.login ? 'voltou para a tela de login' : `imagem parada há ${h.frozenMin} min`}`, true);
+    }
+    health = next; updateBadges();
+  };
+  tauri.event.listen('health', ({ payload }) => onHealth(payload));
+  tauri.core.invoke('get_health').then(onHealth).catch(() => {});
+  tauri.event.listen('health-reload', ({ payload }) => toast(`↻ ${nameOf(payload)} estava parada e foi recarregada.`));
+  // Celular: "Tornar ativa".
+  tauri.event.listen('remote-active', ({ payload }) => { pool.setActive(payload); markActive(); updateBadges(); });
   const usage = async () => {
     if (document.hidden) return;
     try {

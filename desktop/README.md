@@ -1,4 +1,4 @@
-# Browser Gaming Suite — desktop (Windows) v0.4.0
+# Browser Gaming Suite — desktop (Windows) v0.6.0
 
 App desktop novo, escrito do zero em Tauri 2.13 + WebView2. A interface é a mesma da versão web (`desktop/src` usa os mesmos arquivos).
 
@@ -46,3 +46,10 @@ agrupada por perfil; toque para ampliar. As capturas só acontecem enquanto algu
 Segurança: só o hash da senha é salvo; sessões expiram em 12 h; 5 senhas erradas bloqueiam por 1 minuto.
 A conexão é HTTP sem criptografia, pensada para a rede de casa. Para acessar de fora, use uma VPN como o Tailscale
 em vez de abrir a porta no roteador.
+
+## Vigia e controle pelo celular (0.6.0)
+
+- **Vigia das telas** (Preferências › Vigia das telas): a cada 60 s, cada tela rodando gera uma miniatura de 160 px que é comparada com a anterior. Imagem idêntica por 5/10/20/30 min marca a tela como **parada**. Um campo de senha visível ou uma URL de login marca **pedindo login** (precisa aparecer em duas verificações seguidas). Os avisos aparecem no título da tela, na barra lateral e no celular. Opcional: recarregar sozinho as telas paradas (desligado por padrão; nunca recarrega uma tela que está pedindo login).
+- **Controle pelo celular**: ao abrir uma tela no monitoramento, os botões permitem tornar a tela ativa no computador, recarregar e silenciar tudo. Com **🖱 Controle** ligado, tocar na imagem clica no jogo naquele ponto (via DevTools `Input.dispatchMouseEvent`). A tela aberta é atualizada a cada 1,5 s.
+- As ações exigem a sessão do monitoramento e o cabeçalho `X-BGS`, que outros sites não conseguem enviar.
+- Atenção: alguns jogos proíbem automação nos termos de uso. O clique remoto é um clique manual seu, à distância, mas a responsabilidade pelo uso é de quem joga.

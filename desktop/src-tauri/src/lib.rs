@@ -16,6 +16,7 @@ use std::{
 };
 
 mod monitor;
+mod watch;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -212,6 +213,66 @@ fn install_blocker(wv: &Webview) {
 #[cfg(not(windows))]
 fn install_blocker(_: &Webview) {}
 
+/// Chama um método do protocolo do DevTools na tela e devolve o JSON da resposta
+/// (None se falhar). O callback roda na thread principal.
+#[cfg(windows)]
+fn cdp(wv: &Webview, method: &'static str, params: String, done: impl FnOnce(Option<Value>) + Send + 'static) {
+    let _ = wv.with_webview(move |pw| unsafe {
+        use windows::core::HSTRING;
+        let Ok(core) = pw.controller().CoreWebView2() else { return done(None) };
+        let slot = std::sync::Arc::new(Mutex::new(Some(done)));
+        let s2 = slot.clone();
+        let handler = webview2_com::CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json: String| {
+            let v = hr.ok().and_then(|_| serde_json::from_str::<Value>(&json).ok());
+            if let Some(f) = s2.lock().ok().and_then(|mut f| f.take()) {
+                f(v);
+            }
+            Ok(())
+        }));
+        if core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params), &handler).is_err() {
+            if let Some(f) = slot.lock().ok().and_then(|mut f| f.take()) {
+                f(None);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn cdp(_: &Webview, _: &'static str, _: String, done: impl FnOnce(Option<Value>) + Send + 'static) {
+    done(None);
+}
+
+/// Avalia uma expressão JavaScript na página e devolve o valor (objetos viram JSON).
+fn eval_value(wv: &Webview, expression: &str, done: impl FnOnce(Option<Value>) + Send + 'static) {
+    let params = serde_json::json!({ "expression": expression, "returnByValue": true }).to_string();
+    cdp(wv, "Runtime.evaluate", params, move |v| {
+        done(v.and_then(|v| v.get("result").and_then(|r| r.get("value")).cloned()));
+    });
+}
+
+/// Clique remoto (monitoramento pelo celular): x e y de 0 a 1 sobre a área visível da tela.
+fn remote_click(wv: &Webview, x: f64, y: f64) {
+    let wv2 = wv.clone();
+    eval_value(wv, "({w:innerWidth,h:innerHeight})", move |v| {
+        let Some(v) = v else { return };
+        let (w, h) = (v["w"].as_f64().unwrap_or(0.0), v["h"].as_f64().unwrap_or(0.0));
+        if w < 1.0 || h < 1.0 {
+            return;
+        }
+        let (px, py) = ((x * w).round(), (y * h).round());
+        let ev = |kind: &str| serde_json::json!({ "type": kind, "x": px, "y": py, "button": "left", "buttons": if kind == "mouseReleased" { 0 } else { 1 }, "clickCount": 1 }).to_string();
+        let moved = serde_json::json!({ "type": "mouseMoved", "x": px, "y": py, "button": "none" }).to_string();
+        let (pressed, released) = (ev("mousePressed"), ev("mouseReleased"));
+        let w3 = wv2.clone();
+        cdp(&wv2, "Input.dispatchMouseEvent", moved, move |_| {
+            let w4 = w3.clone();
+            cdp(&w3, "Input.dispatchMouseEvent", pressed, move |_| {
+                cdp(&w4, "Input.dispatchMouseEvent", released, |_| {});
+            });
+        });
+    });
+}
+
 fn set_fps(wv: &Webview, fps: u32) {
     let _ = wv.eval(format!("window.__bgsFps&&window.__bgsFps({fps})"));
 }
@@ -378,7 +439,7 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
 }
 
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 struct Options {
     /// FPS das telas visíveis sem foco (0 = sem limite).
     inactive_fps: u32,
@@ -386,11 +447,17 @@ struct Options {
     inactive_quality: u32,
     /// Bloquear anúncios e rastreadores nas telas criadas daqui em diante.
     ad_block: bool,
+    /// Vigia: verifica telas paradas e pedidos de login a cada minuto.
+    watch: bool,
+    /// Minutos com a imagem idêntica para considerar a tela parada (0 = não verificar).
+    freeze_minutes: u32,
+    /// Recarregar sozinho as telas paradas.
+    auto_reload: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true }
+        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true, watch: true, freeze_minutes: 10, auto_reload: false }
     }
 }
 
@@ -408,6 +475,9 @@ fn set_options(settings: State<Settings>, options: Options) {
             inactive_fps: options.inactive_fps.min(240),
             inactive_quality: options.inactive_quality.clamp(25, 100),
             ad_block: options.ad_block,
+            watch: options.watch,
+            freeze_minutes: options.freeze_minutes.min(240),
+            auto_reload: options.auto_reload,
         };
     }
 }
@@ -511,9 +581,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(move |app, e| match e.id.as_ref() {
             "show" => show_main(app),
             "mute" => {
-                let on = !MUTE_ALL.load(Ordering::Relaxed);
-                MUTE_ALL.store(on, Ordering::Relaxed);
-                let _ = app.emit_to(EventTarget::webview("ui"), "resync", on);
+                toggle_mute(app);
             }
             "quit" => app.exit(0),
             _ => {}
@@ -527,7 +595,21 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    app.manage(MuteItem(mute));
     Ok(())
+}
+
+struct MuteItem(tauri::menu::CheckMenuItem<tauri::Wry>);
+
+/// Liga/desliga "Silenciar tudo" (bandeja ou celular) e reaplica o som de todas as telas.
+fn toggle_mute(app: &AppHandle) -> bool {
+    let on = !MUTE_ALL.load(Ordering::Relaxed);
+    MUTE_ALL.store(on, Ordering::Relaxed);
+    if let Some(item) = app.try_state::<MuteItem>() {
+        let _ = item.0.set_checked(on);
+    }
+    let _ = app.emit_to(EventTarget::webview("ui"), "resync", on);
+    on
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -537,7 +619,7 @@ pub fn run() {
         .manage(FpsMap::default())
         .manage(Settings::default())
         .manage(Monitor(Mutex::new(sysinfo::System::new())))
-        .invoke_handler(tauri::generate_handler![sync_views, set_options, browser_action, get_config, save_config, get_usage, monitor::get_monitor, monitor::set_monitor, monitor::set_monitor_meta])
+        .invoke_handler(tauri::generate_handler![sync_views, set_options, browser_action, get_config, save_config, get_usage, monitor::get_monitor, monitor::set_monitor, monitor::set_monitor_meta, watch::get_health])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Browser Gaming Suite")
@@ -554,6 +636,7 @@ pub fn run() {
             });
             tray(app.handle())?;
             monitor::init(app.handle());
+            watch::init(app.handle());
             let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
             window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))

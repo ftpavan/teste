@@ -48,16 +48,29 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-c
 .pill{flex:none;font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:20px;background:rgba(183,245,107,.12);color:var(--accent)}
 .pill.parked,.pill.suspended{background:rgba(245,198,107,.12);color:var(--warn)}
 .pill.unloaded,.pill.queued{background:rgba(255,255,255,.06);color:var(--muted)}
+.pill.alert{background:rgba(255,122,133,.16);color:var(--bad)}
+.card.alert{border-color:rgba(255,122,133,.5)}
+.chip.alert{border-color:rgba(255,122,133,.4);color:var(--bad)}.chip.alert b{color:var(--bad)}
 .age{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .stale .age{color:var(--warn)}
 .empty{margin-top:30vh;text-align:center;color:var(--muted);font-size:14px}
 /* Visualização ampliada */
 .viewer{position:fixed;inset:0;z-index:20;background:#000;display:flex;flex-direction:column}
 .viewer[hidden]{display:none}
-.viewer img{flex:1;min-height:0;width:100%;object-fit:contain}
+.stage{position:relative;flex:1;min-height:0;overflow:hidden;touch-action:manipulation}
+.stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.viewer.control .stage{outline:2px solid rgba(183,245,107,.5);outline-offset:-2px}
+.ripple{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:2px solid var(--accent);pointer-events:none;animation:rip .6s ease-out forwards}
+@keyframes rip{from{transform:scale(.3);opacity:1}to{transform:scale(1.4);opacity:0}}
 .viewer .bar{padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:#0c1017}
-.viewer .hint{padding:8px 14px calc(10px + env(safe-area-inset-bottom));font-size:11px;color:var(--muted);text-align:center;background:#0c1017}
-@media (orientation:landscape) and (max-height:500px){.viewer .bar,.viewer .hint{display:none}}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#0c1017}
+@media (min-width:640px){.tools{grid-template-columns:repeat(4,1fr)}}
+.tools button{white-space:nowrap;border:1px solid var(--line);background:var(--raise);border-radius:10px;padding:9px 12px;font-size:12.5px;color:var(--soft);cursor:pointer}
+.tools button.on{border-color:rgba(183,245,107,.5);color:var(--accent);background:rgba(183,245,107,.1)}
+.tools button:disabled{opacity:.5}
+.notice{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:90%;padding:8px 12px;border-radius:10px;background:rgba(12,16,23,.92);border:1px solid var(--line);font-size:12px;color:var(--soft);pointer-events:none}
+.notice.bad{color:var(--bad)}
+@media (orientation:landscape) and (max-height:500px){.viewer .bar{display:none}.tools{position:absolute;right:0;bottom:0;grid-template-columns:repeat(4,auto);background:rgba(12,16,23,.85);border-top-left-radius:12px}}
 </style>
 </head>
 <body data-mode="{{MODE}}">
@@ -83,8 +96,13 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-c
 
 <div class="viewer" id="viewer" hidden>
   <div class="bar"><strong id="v-title"></strong><span class="age" id="v-age"></span><button class="ghost" id="v-close">Fechar</button></div>
-  <img id="v-img" alt="">
-  <div class="hint">Toque na imagem para fechar · Gire o celular para ver maior</div>
+  <div class="stage" id="stage"><img id="v-img" alt="" draggable="false"><div class="notice" id="v-notice" hidden></div></div>
+  <div class="tools">
+    <button id="t-control" title="Quando ligado, tocar na imagem clica no jogo">🖱 Controle</button>
+    <button id="t-active" title="Dar som e FPS cheio a esta tela no computador">🔊 Tornar ativa</button>
+    <button id="t-reload">↻ Recarregar</button>
+    <button id="t-mute">🔇 Silenciar tudo</button>
+  </div>
 </div>
 
 <script>
@@ -96,6 +114,7 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-c
 
   const LABEL = { live: 'Ativa', background: 'Em segundo plano', loading: 'Carregando', parked: 'Congelada', suspended: 'Suspensa', unloaded: 'Descarregada', queued: 'Na fila', stopped: 'Parada' };
   const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const alertOf = s => s.login ? 'Pedindo login' : s.frozenMin ? `Parada há ${s.frozenMin} min` : '';
   const ago = (now, t) => { if (!t) return 'sem imagem'; const s = Math.max(0, Math.round((now - t) / 1000)); return s < 60 ? `há ${s} s` : `há ${Math.round(s / 60)} min`; };
   let data = { now: 0, screens: [] }, open = null, timer = 0, structure = '';
   const imgs = new Map(); // key -> último capturedAt carregado
@@ -104,7 +123,8 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-c
     const { now, screens } = data;
     const live = screens.filter(s => ['live', 'background', 'loading'].includes(s.state)).length;
     $('#summary').innerHTML = `<span class="chip"><b>${screens.length}</b> telas</span><span class="chip"><b>${live}</b> rodando</span>` +
-      (screens.length - live ? `<span class="chip"><b>${screens.length - live}</b> pausadas</span>` : '');
+      (screens.length - live ? `<span class="chip"><b>${screens.length - live}</b> pausadas</span>` : '') +
+      (screens.some(alertOf) ? `<span class="chip alert"><b>${screens.filter(alertOf).length}</b> com alerta</span>` : '');
     if (!screens.length) { $('#list').innerHTML = '<p class="empty">Nenhum perfil iniciado no computador.</p>'; structure = ''; return; }
     const sig = JSON.stringify(screens.map(s => [s.key, s.profile, s.account]));
     if (sig !== structure) {
@@ -118,7 +138,9 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-c
       const card = document.querySelector(`.card[data-key="${CSS.escape(s.key)}"]`); if (!card) continue;
       card.classList.toggle('active', !!s.active);
       card.classList.toggle('stale', !!s.capturedAt && now - s.capturedAt > 20000);
-      const pill = card.querySelector('.pill'); pill.className = `pill ${s.state}`; pill.textContent = (s.active ? '🔊 ' : '') + (LABEL[s.state] || s.state);
+      const alert = alertOf(s);
+      card.classList.toggle('alert', !!alert);
+      const pill = card.querySelector('.pill'); pill.className = `pill ${alert ? 'alert' : s.state}`; pill.textContent = alert ? '⚠ ' + alert : (s.active ? '🔊 ' : '') + (LABEL[s.state] || s.state);
       card.querySelector('.age').textContent = ago(now, s.capturedAt);
       if (!s.capturedAt) {
         const msg = s.error ? `Falha na captura: ${s.error}` : ['live', 'background', 'loading'].includes(s.state) ? 'Aguardando a primeira imagem…' : `Tela ${(LABEL[s.state] || s.state).toLowerCase()} no computador: sem imagem`;
@@ -137,27 +159,71 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-c
 
   function showViewer(key) {
     const s = data.screens.find(x => x.key === key); if (!s) return closeViewer();
+    const opening = open !== key;
     open = key; $('#viewer').hidden = false;
-    $('#v-title').textContent = `${s.profile} · ${s.account}`;
+    $('#v-title').textContent = `${s.profile} · ${s.account}` + (alertOf(s) ? ` · ⚠ ${alertOf(s)}` : '');
     $('#v-age').textContent = ago(data.now, s.capturedAt);
+    $('#t-active').classList.toggle('on', !!s.active);
+    $('#t-mute').classList.toggle('on', !!data.muted);
+    $('#t-mute').textContent = data.muted ? '🔈 Reativar som' : '🔇 Silenciar tudo';
+    if (opening) { $('#v-img').removeAttribute('src'); $('#v-img').dataset.t = ''; poll(); }
     if (s.capturedAt && $('#v-img').dataset.t !== String(s.capturedAt)) { $('#v-img').dataset.t = s.capturedAt; $('#v-img').src = `/img/${encodeURIComponent(key)}?t=${s.capturedAt}`; }
   }
   function closeViewer() { open = null; $('#viewer').hidden = true; }
   $('#list').addEventListener('click', e => { const c = e.target.closest('.card'); if (c) showViewer(c.dataset.key); });
-  $('#viewer').addEventListener('click', closeViewer);
+  $('#v-close').addEventListener('click', closeViewer);
+  addEventListener('keydown', e => { if (e.key === 'Escape') closeViewer(); });
+
+  // ----- Controle remoto -----
+  let control = localStorage.getItem('bgs-control') === '1', noticeTimer = 0;
+  const setControl = on => { control = on; localStorage.setItem('bgs-control', on ? '1' : '0'); $('#t-control').classList.toggle('on', on); $('#viewer').classList.toggle('control', on); $('#t-control').textContent = on ? '🖱 Controle ligado' : '🖱 Controle'; };
+  setControl(control);
+  function notice(text, bad = false) {
+    const n = $('#v-notice'); n.textContent = text; n.hidden = false; n.classList.toggle('bad', bad);
+    clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { n.hidden = true; }, 2200);
+  }
+  async function act(body) {
+    try {
+      const r = await fetch('/api/action', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-BGS': '1' }, body: JSON.stringify(body) });
+      if (r.status === 401) { location.reload(); return null; }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { notice(j.error || 'Não deu certo.', true); return null; }
+      setTimeout(poll, 400);
+      return j;
+    } catch { notice('Sem conexão com o computador.', true); return null; }
+  }
+  $('#t-control').addEventListener('click', () => { setControl(!control); notice(control ? 'Toque na imagem para clicar no jogo.' : 'Controle desligado: só visualização.'); });
+  $('#t-active').addEventListener('click', async () => { if (open && await act({ key: open, action: 'active' })) notice('Tela ativa no computador.'); });
+  $('#t-reload').addEventListener('click', async () => { if (open && await act({ key: open, action: 'reload' })) notice('Recarregando…'); });
+  $('#t-mute').addEventListener('click', async () => { const j = await act({ key: open || '', action: 'mute' }); if (j) { data.muted = j.muted; notice(j.muted ? 'Todas as telas silenciadas.' : 'Som reativado na tela ativa.'); if (open) showViewer(open); } });
+  // Toque → posição relativa à imagem (descontando as faixas pretas do object-fit: contain).
+  $('#stage').addEventListener('click', e => {
+    const img = $('#v-img');
+    if (!open || !img.naturalWidth) return;
+    if (!control) { notice('Ligue o 🖱 Controle para clicar no jogo.'); return; }
+    const r = img.getBoundingClientRect();
+    const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+    const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+    const x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    const rp = document.createElement('div'); rp.className = 'ripple';
+    rp.style.left = `${e.clientX - $('#stage').getBoundingClientRect().left}px`; rp.style.top = `${e.clientY - $('#stage').getBoundingClientRect().top}px`;
+    $('#stage').append(rp); setTimeout(() => rp.remove(), 700);
+    act({ key: open, action: 'click', x: +x.toFixed(4), y: +y.toFixed(4) });
+  });
 
   async function poll() {
     clearTimeout(timer);
     if (document.hidden) return;
     try {
-      const r = await fetch('/api/screens', { cache: 'no-store', credentials: 'same-origin' });
+      const r = await fetch('/api/screens' + (open ? `?focus=${encodeURIComponent(open)}` : ''), { cache: 'no-store', credentials: 'same-origin' });
       if (r.status === 401) { location.reload(); return; }
       data = await r.json();
       $('#dot').classList.remove('off');
       $('#clock').textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       render();
     } catch { $('#dot').classList.add('off'); $('#clock').textContent = 'sem conexão'; }
-    timer = setTimeout(poll, 4000);
+    timer = setTimeout(poll, open ? 1500 : 4000);
   }
   document.addEventListener('visibilitychange', poll);
   poll();

@@ -25,7 +25,7 @@
     <div class="engine" id="engine" title="Telas carregadas na memória agora"><i></i> <span id="resident-count">0 telas carregadas</span></div>
     <div id="ext-status" class="ext-status"></div>
     <button id="settings" class="text-button">⚙ Preferências de sessão</button>
-    <p>Browser Gaming Suite <span id="app-version">v0.5.0 web</span></p>
+    <p>Browser Gaming Suite <span id="app-version">v0.6.0 web</span></p>
   </div>
 </aside>
 <main>
@@ -56,8 +56,14 @@
   <label class="field native-only">FPS das telas sem foco<select id="fps"><option value="0">Sem limite</option><option value="60">60 fps</option><option value="30">30 fps</option><option value="15">15 fps</option><option value="5">5 fps</option></select><small>A tela ativa sempre roda no FPS normal. Limitar as outras reduz bastante o uso de CPU e GPU.</small></label>
   <label class="field native-only">Resolução das telas sem foco<select id="quality"><option value="100">100% (normal)</option><option value="75">75%</option><option value="50">50%</option></select><small>A tela ativa sempre usa a resolução cheia. Com menos resolução, as outras gastam menos memória de GPU; o conteúdo delas aparece um pouco menor.</small></label>
   <label class="check native-only"><input id="adblock" type="checkbox"> Bloquear anúncios e rastreadores nas telas dos jogos</label>
+  <div class="ext-box native-only" id="watch-box"><strong>Vigia das telas</strong>
+    <p class="hint">Uma vez por minuto, confere cada tela rodando com uma miniatura minúscula: avisa se a imagem ficou idêntica por muito tempo (jogo travado) ou se a página voltou para o login. Os avisos aparecem aqui e no celular.</p>
+    <label class="check"><input id="watch" type="checkbox"> Ligar o vigia</label>
+    <label class="field">Considerar parada depois de<select id="freeze"><option value="5">5 minutos sem mudar</option><option value="10">10 minutos sem mudar</option><option value="20">20 minutos sem mudar</option><option value="30">30 minutos sem mudar</option><option value="0">Não verificar telas paradas</option></select></label>
+    <label class="check"><input id="auto-reload" type="checkbox"> Recarregar sozinho as telas paradas</label>
+  </div>
   <div class="ext-box native-only" id="monitor-box"><strong>Monitoramento web (celular)</strong>
-    <p class="hint">Veja as telas pelo celular, no navegador, com imagens atualizadas a cada 4 segundos. Funciona na mesma rede Wi-Fi do computador. As telas só são capturadas enquanto a página está aberta.</p>
+    <p class="hint">Veja e controle as telas pelo celular, no navegador, com imagens atualizadas a cada 4 segundos (1,5 s na tela aberta). Funciona na mesma rede Wi-Fi do computador. As telas só são capturadas enquanto a página está aberta.</p>
     <label class="check"><input id="mon-enabled" type="checkbox"> Ligar monitoramento</label>
     <label class="field">Senha de acesso<input id="mon-password" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres"><small id="mon-pass-hint"></small></label>
     <label class="field">Porta<input id="mon-port" type="number" min="1024" max="65535"></label>

@@ -204,4 +204,8 @@ small{display:block;margin-top:7px;font-size:11px;line-height:1.5;color:var(--mu
 .brand{text-transform:uppercase;letter-spacing:.6px}
 .native #quality{display:block;width:100%;margin-top:7px}.native .check.native-only{display:flex}
 input[hidden]{display:none!important}
+#watch-box .field{margin:12px 0}#watch-box .check{margin:10px 0}#freeze{display:block;width:100%;margin-top:7px}
+.health{flex:none;font-size:10px;font-weight:700;padding:2px 7px;border-radius:20px;background:rgba(255,92,108,.16);color:var(--danger);white-space:nowrap}
+.screen.has-alert{border-color:rgba(255,92,108,.5)}
+.profile.has-alert .profile-usage{color:var(--danger)}
 .native .ext-box.native-only{display:block}#monitor-box .field{margin:12px 0}#monitor-box .check{margin:10px 0}

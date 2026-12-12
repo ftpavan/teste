@@ -16,12 +16,15 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
 const VIEWER_TTL: Duration = Duration::from_secs(30);
 const CAPTURE_EVERY: Duration = Duration::from_secs(4);
+/// A tela aberta em tela cheia no celular é capturada mais vezes.
+const FOCUS_EVERY: Duration = Duration::from_millis(1500);
+const FOCUS_TTL: Duration = Duration::from_secs(10);
 const PAGE: &str = include_str!("monitor.html");
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -60,6 +63,8 @@ struct Shared {
     fails: Mutex<(u32, Option<Instant>)>,
     server: Mutex<Option<Arc<Server>>>,
     path: Mutex<PathBuf>,
+    focus: Mutex<Option<(String, Instant)>>,
+    app: OnceLock<AppHandle>,
 }
 
 fn shared() -> &'static Shared {
@@ -158,8 +163,14 @@ pub fn init(app: &AppHandle) {
     if enabled {
         let _ = start();
     }
+    let _ = shared().app.set(app.clone());
     let app = app.clone();
     thread::spawn(move || capture_loop(app));
+}
+
+/// Telas rodando de verdade (para o vigia).
+pub fn running_keys() -> Vec<String> {
+    shared().meta.lock().unwrap().iter().filter(|m| matches!(m.state.as_str(), "live" | "background")).map(|m| m.key.clone()).collect()
 }
 
 #[derive(Deserialize)]
@@ -215,20 +226,86 @@ pub fn set_monitor_meta(meta: Vec<Meta>) {
 // ---------------- Captura ----------------
 
 fn capture_loop(app: AppHandle) {
+    let (mut last_all, mut last_focus) = (Instant::now(), Instant::now());
     loop {
-        thread::sleep(CAPTURE_EVERY);
+        thread::sleep(Duration::from_millis(250));
         let s = shared();
         let watching = s.last_view.lock().unwrap().is_some_and(|t| t.elapsed() < VIEWER_TTL);
         if !watching || s.server.lock().unwrap().is_none() {
             continue;
         }
-        let keys: Vec<String> = s.meta.lock().unwrap().iter().filter(|m| matches!(m.state.as_str(), "live" | "background" | "loading")).map(|m| m.key.clone()).collect();
+        let focus = s.focus.lock().unwrap().clone().filter(|(_, t)| t.elapsed() < FOCUS_TTL).map(|(k, _)| k);
+        let keys: Vec<String> = if last_all.elapsed() >= CAPTURE_EVERY {
+            last_all = Instant::now();
+            last_focus = Instant::now();
+            s.meta.lock().unwrap().iter().filter(|m| matches!(m.state.as_str(), "live" | "background" | "loading")).map(|m| m.key.clone()).collect()
+        } else if let Some(k) = focus.filter(|_| last_focus.elapsed() >= FOCUS_EVERY) {
+            last_focus = Instant::now();
+            vec![k]
+        } else {
+            continue;
+        };
         for key in keys {
             if let Some(wv) = app.get_webview(&crate::label(&key)) {
                 capture(&wv, key);
             }
         }
     }
+}
+
+/// Nova captura logo depois de um clique remoto, para o celular ver o resultado.
+fn capture_soon(key: String) {
+    thread::spawn(move || {
+        for ms in [350, 900] {
+            thread::sleep(Duration::from_millis(ms));
+            if let Some(wv) = shared().app.get().and_then(|a| a.get_webview(&crate::label(&key))) {
+                capture(&wv, key.clone());
+            }
+        }
+    });
+}
+
+/// Ações do celular: clicar, tornar ativa, recarregar, silenciar tudo.
+fn action(body: &str) -> Result<serde_json::Value, String> {
+    #[derive(Deserialize)]
+    struct Req {
+        key: String,
+        action: String,
+        x: Option<f64>,
+        y: Option<f64>,
+    }
+    let req: Req = serde_json::from_str(body).map_err(|_| "pedido inválido")?;
+    let app = shared().app.get().ok_or("app não iniciado")?;
+    if req.action == "mute" {
+        return Ok(serde_json::json!({ "ok": true, "muted": crate::toggle_mute(app) }));
+    }
+    if !shared().meta.lock().unwrap().iter().any(|m| m.key == req.key) {
+        return Err("tela desconhecida".into());
+    }
+    match req.action.as_str() {
+        "active" => {
+            let _ = app.emit_to(tauri::EventTarget::webview("ui"), "remote-active", req.key.clone());
+        }
+        "reload" | "click" => {
+            let wv = app.get_webview(&crate::label(&req.key)).ok_or("tela não carregada no computador")?;
+            if req.action == "reload" {
+                wv.reload().map_err(|e| e.to_string())?;
+            } else {
+                let (x, y) = (req.x.unwrap_or(-1.0), req.y.unwrap_or(-1.0));
+                if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                    return Err("posição inválida".into());
+                }
+                crate::remote_click(&wv, x, y);
+                capture_soon(req.key.clone());
+            }
+        }
+        _ => return Err("ação desconhecida".into()),
+    }
+    Ok(serde_json::json!({ "ok": true }))
+}
+
+fn json(v: serde_json::Value, code: u16) -> Response<std::io::Cursor<Vec<u8>>> {
+    security(Response::from_string(v.to_string()).with_status_code(code).with_header(header("Content-Type", "application/json")))
 }
 
 fn store(key: String, jpeg: Vec<u8>) {
@@ -250,7 +327,6 @@ fn fail(key: String, error: String) {
 fn capture(wv: &tauri::Webview, key: String) {
     let _ = wv.with_webview(move |pw| unsafe {
         use base64::Engine;
-        use webview2_com::Microsoft::Web::WebView2::Win32::*;
         use windows::core::HSTRING;
         let Ok(core) = pw.controller().CoreWebView2() else { return fail(key, "webview indisponível".into()) };
         let core2 = core.clone();
@@ -409,8 +485,25 @@ fn handle(mut req: Request) {
             }
         }
         (Method::Get, "/") => html(PAGE.replace("{{MODE}}", "app").replace("{{ERROR}}", ""), 200),
+        (Method::Post, "/api/action") => {
+            // Cabeçalho próprio: outro site não consegue enviá-lo sem aprovação CORS.
+            let ok_origin = req.headers().iter().any(|h| h.field.equiv("X-BGS") && h.value.as_str() == "1");
+            let mut body = String::new();
+            let _ = req.as_reader().take(4096).read_to_string(&mut body);
+            if !ok_origin {
+                json(serde_json::json!({ "error": "pedido recusado" }), 403)
+            } else {
+                match action(&body) {
+                    Ok(v) => json(v, 200),
+                    Err(e) => json(serde_json::json!({ "error": e }), 400),
+                }
+            }
+        }
         (Method::Get, "/api/screens") => {
             *shared().last_view.lock().unwrap() = Some(Instant::now());
+            let focus = url.split_once('?').and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("focus="))).map(url_decode);
+            *shared().focus.lock().unwrap() = focus.filter(|k| !k.is_empty()).map(|k| (k, Instant::now()));
+            let health = crate::watch::alerts();
             let caps = shared().captures.lock().unwrap();
             let errors = shared().errors.lock().unwrap();
             let list: Vec<serde_json::Value> = shared()
@@ -420,11 +513,13 @@ fn handle(mut req: Request) {
                 .iter()
                 .map(|m| {
                     let at = caps.get(&m.key).map(|c| c.at);
-                    serde_json::json!({ "key": m.key, "profile": m.profile, "account": m.account, "state": m.state, "active": m.active, "capturedAt": at, "error": errors.get(&m.key) })
+                    let h = health.get(&m.key);
+                    serde_json::json!({ "key": m.key, "profile": m.profile, "account": m.account, "state": m.state, "active": m.active, "capturedAt": at, "error": errors.get(&m.key),
+                        "frozenMin": h.map(|h| h.frozen_min).unwrap_or(0), "login": h.is_some_and(|h| h.login) })
                 })
                 .collect();
             security(
-                Response::from_string(serde_json::json!({ "now": now_ms(), "screens": list }).to_string())
+                Response::from_string(serde_json::json!({ "now": now_ms(), "muted": crate::MUTE_ALL.load(std::sync::atomic::Ordering::Relaxed), "screens": list }).to_string())
                     .with_header(header("Content-Type", "application/json")),
             )
         }
