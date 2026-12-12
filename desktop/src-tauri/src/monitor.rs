@@ -54,6 +54,7 @@ struct Shared {
     cfg: Mutex<StoredCfg>,
     meta: Mutex<Vec<Meta>>,
     captures: Mutex<HashMap<String, Capture>>,
+    errors: Mutex<HashMap<String, String>>,
     sessions: Mutex<HashMap<String, Instant>>,
     last_view: Mutex<Option<Instant>>,
     fails: Mutex<(u32, Option<Instant>)>,
@@ -231,36 +232,76 @@ fn capture_loop(app: AppHandle) {
 }
 
 fn store(key: String, jpeg: Vec<u8>) {
-    if !jpeg.is_empty() {
+    if jpeg.len() > 100 {
+        shared().errors.lock().unwrap().remove(&key);
         shared().captures.lock().unwrap().insert(key, Capture { jpeg: Arc::new(jpeg), at: now_ms() });
+    } else {
+        fail(key, "imagem vazia".into());
     }
 }
 
+fn fail(key: String, error: String) {
+    shared().errors.lock().unwrap().insert(key, error);
+}
+
+/// Captura pelo protocolo do DevTools (Page.captureScreenshot): JPEG com qualidade
+/// controlada e sem depender de stream COM. Se falhar, tenta o CapturePreview do WebView2.
 #[cfg(windows)]
 fn capture(wv: &tauri::Webview, key: String) {
     let _ = wv.with_webview(move |pw| unsafe {
+        use base64::Engine;
         use webview2_com::Microsoft::Web::WebView2::Win32::*;
-        use windows::Win32::System::Com::{STREAM_SEEK_SET, STATSTG, STATFLAG_NONAME};
-        use windows::Win32::UI::Shell::SHCreateMemStream;
-        let Ok(core) = pw.controller().CoreWebView2() else { return };
-        let Some(stream) = SHCreateMemStream(None) else { return };
-        let s2 = stream.clone();
-        let handler = webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |hr| {
-            if hr.is_ok() {
-                let mut stat = STATSTG::default();
-                if s2.Stat(&mut stat, STATFLAG_NONAME).is_ok() && s2.Seek(0, STREAM_SEEK_SET, None).is_ok() {
-                    let mut buf = vec![0u8; stat.cbSize as usize];
-                    let mut read = 0u32;
-                    if s2.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut read)).is_ok() {
-                        buf.truncate(read as usize);
-                        store(key, buf);
-                    }
-                }
+        use windows::core::HSTRING;
+        let Ok(core) = pw.controller().CoreWebView2() else { return fail(key, "webview indisponível".into()) };
+        let core2 = core.clone();
+        let k = key.clone();
+        let handler = webview2_com::CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json: String| {
+            let decoded = hr.ok().and_then(|_| serde_json::from_str::<serde_json::Value>(&json).ok())
+                .and_then(|v| v.get("data").and_then(|d| d.as_str()).map(str::to_owned))
+                .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok());
+            match decoded {
+                Some(jpeg) if jpeg.len() > 100 => store(k, jpeg),
+                _ => capture_preview(&core2, k),
             }
             Ok(())
         }));
-        let _ = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, &stream, &handler);
+        let params = HSTRING::from(r#"{"format":"jpeg","quality":60,"optimizeForSpeed":true}"#);
+        if let Err(e) = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.captureScreenshot"), &params, &handler) {
+            fail(key.clone(), format!("DevTools: {e}"));
+            capture_preview(&core, key);
+        }
     });
+}
+
+#[cfg(windows)]
+unsafe fn capture_preview(core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2, key: String) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use windows::Win32::System::Com::{STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+    let Some(stream) = SHCreateMemStream(None) else { return fail(key, "sem memória para a captura".into()) };
+    let s2 = stream.clone();
+    let k = key.clone();
+    let handler = webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |hr| {
+        if let Err(e) = hr {
+            fail(k, format!("captura: {e}"));
+            return Ok(());
+        }
+        let mut stat = STATSTG::default();
+        if s2.Stat(&mut stat, STATFLAG_NONAME).is_ok() && s2.Seek(0, STREAM_SEEK_SET, None).is_ok() {
+            let mut buf = vec![0u8; stat.cbSize as usize];
+            let mut read = 0u32;
+            if s2.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut read)).is_ok() {
+                buf.truncate(read as usize);
+                store(k, buf);
+                return Ok(());
+            }
+        }
+        fail(k, "não foi possível ler a captura".into());
+        Ok(())
+    }));
+    if let Err(e) = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, &stream, &handler) {
+        fail(key, format!("captura: {e}"));
+    }
 }
 
 #[cfg(not(windows))]
@@ -371,6 +412,7 @@ fn handle(mut req: Request) {
         (Method::Get, "/api/screens") => {
             *shared().last_view.lock().unwrap() = Some(Instant::now());
             let caps = shared().captures.lock().unwrap();
+            let errors = shared().errors.lock().unwrap();
             let list: Vec<serde_json::Value> = shared()
                 .meta
                 .lock()
@@ -378,7 +420,7 @@ fn handle(mut req: Request) {
                 .iter()
                 .map(|m| {
                     let at = caps.get(&m.key).map(|c| c.at);
-                    serde_json::json!({ "key": m.key, "profile": m.profile, "account": m.account, "state": m.state, "active": m.active, "capturedAt": at })
+                    serde_json::json!({ "key": m.key, "profile": m.profile, "account": m.account, "state": m.state, "active": m.active, "capturedAt": at, "error": errors.get(&m.key) })
                 })
                 .collect();
             security(

@@ -120,6 +120,10 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-c
       card.classList.toggle('stale', !!s.capturedAt && now - s.capturedAt > 20000);
       const pill = card.querySelector('.pill'); pill.className = `pill ${s.state}`; pill.textContent = (s.active ? '🔊 ' : '') + (LABEL[s.state] || s.state);
       card.querySelector('.age').textContent = ago(now, s.capturedAt);
+      if (!s.capturedAt) {
+        const msg = s.error ? `Falha na captura: ${s.error}` : ['live', 'background', 'loading'].includes(s.state) ? 'Aguardando a primeira imagem…' : `Tela ${(LABEL[s.state] || s.state).toLowerCase()} no computador: sem imagem`;
+        const span = card.querySelector('.shot span'); if (span) span.textContent = msg;
+      }
       if (s.capturedAt && imgs.get(s.key) !== s.capturedAt) {
         imgs.set(s.key, s.capturedAt);
         const shot = card.querySelector('.shot');

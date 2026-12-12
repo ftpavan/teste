@@ -1,6 +1,6 @@
 [package]
 name = "browser-gaming-suite"
-version = "0.5.0"
+version = "0.5.1"
 description = "Browser Gaming Suite"
 edition = "2021"
 publish = false
@@ -20,6 +20,7 @@ uuid = { version = "1", features = ["v4"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 tiny_http = "0.12"
 sha2 = "0.10"
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
