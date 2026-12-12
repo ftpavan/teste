@@ -204,3 +204,4 @@ small{display:block;margin-top:7px;font-size:11px;line-height:1.5;color:var(--mu
 .brand{text-transform:uppercase;letter-spacing:.6px}
 .native #quality{display:block;width:100%;margin-top:7px}.native .check.native-only{display:flex}
 input[hidden]{display:none!important}
+.native .ext-box.native-only{display:block}#monitor-box .field{margin:12px 0}#monitor-box .check{margin:10px 0}

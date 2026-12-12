@@ -1,0 +1,400 @@
+//! Monitoramento web: um servidor HTTP pequeno, na rede local, que mostra uma imagem
+//! atualizada de cada tela rodando. Protegido por senha (só o hash fica salvo).
+//!
+//! Para economizar, as telas só são capturadas enquanto alguém está com a página aberta.
+
+use std::{
+    collections::HashMap,
+    fs,
+    io::Read,
+    net::UdpSocket,
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Manager};
+use tiny_http::{Header, Method, Request, Response, Server};
+
+const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
+const VIEWER_TTL: Duration = Duration::from_secs(30);
+const CAPTURE_EVERY: Duration = Duration::from_secs(4);
+const PAGE: &str = include_str!("monitor.html");
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct StoredCfg {
+    enabled: bool,
+    port: u16,
+    salt: String,
+    hash: String,
+}
+
+/// Dados de cada tela enviados pela interface (nomes e estado).
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Meta {
+    key: String,
+    profile: String,
+    account: String,
+    state: String,
+    #[serde(default)]
+    active: bool,
+}
+
+struct Capture {
+    jpeg: Arc<Vec<u8>>,
+    at: u64,
+}
+
+#[derive(Default)]
+struct Shared {
+    cfg: Mutex<StoredCfg>,
+    meta: Mutex<Vec<Meta>>,
+    captures: Mutex<HashMap<String, Capture>>,
+    sessions: Mutex<HashMap<String, Instant>>,
+    last_view: Mutex<Option<Instant>>,
+    fails: Mutex<(u32, Option<Instant>)>,
+    server: Mutex<Option<Arc<Server>>>,
+    path: Mutex<PathBuf>,
+}
+
+fn shared() -> &'static Shared {
+    static S: OnceLock<Shared> = OnceLock::new();
+    S.get_or_init(Shared::default)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn hash_password(salt: &str, password: &str) -> String {
+    let mut h: Vec<u8> = Sha256::digest(format!("{salt}:{password}")).to_vec();
+    for _ in 0..100_000 {
+        h = Sha256::digest(&h).to_vec();
+    }
+    h.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn eq_ct(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Endereços para abrir no celular (IP da máquina na rede local).
+fn urls(port: u16) -> Vec<String> {
+    let mut out = Vec::new();
+    // Truque comum: "conectar" um socket UDP não envia nada, só escolhe a interface de saída.
+    if let Ok(s) = UdpSocket::bind("0.0.0.0:0") {
+        if s.connect("192.168.0.1:80").is_ok() {
+            if let Ok(addr) = s.local_addr() {
+                out.push(format!("http://{}:{port}", addr.ip()));
+            }
+        }
+    }
+    out.push(format!("http://localhost:{port}"));
+    out
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    enabled: bool,
+    running: bool,
+    port: u16,
+    has_password: bool,
+    urls: Vec<String>,
+    error: Option<String>,
+}
+
+fn status(error: Option<String>) -> Status {
+    let s = shared();
+    let cfg = s.cfg.lock().unwrap().clone();
+    let running = s.server.lock().unwrap().is_some();
+    Status { enabled: cfg.enabled, running, port: cfg.port, has_password: !cfg.hash.is_empty(), urls: urls(cfg.port), error }
+}
+
+fn save(cfg: &StoredCfg) {
+    let path = shared().path.lock().unwrap().clone();
+    if let Ok(json) = serde_json::to_vec_pretty(cfg) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn stop() {
+    if let Some(server) = shared().server.lock().unwrap().take() {
+        server.unblock();
+    }
+    shared().sessions.lock().unwrap().clear();
+}
+
+fn start() -> Result<(), String> {
+    stop();
+    let port = shared().cfg.lock().unwrap().port;
+    let server = Arc::new(Server::http(("0.0.0.0", port)).map_err(|e| format!("Não foi possível abrir a porta {port}: {e}"))?);
+    *shared().server.lock().unwrap() = Some(server.clone());
+    for _ in 0..4 {
+        let server = server.clone();
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle(req);
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Chamado no início do app.
+pub fn init(app: &AppHandle) {
+    let dir = app.path().app_config_dir().unwrap_or_default();
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("monitor.json");
+    let cfg: StoredCfg = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(StoredCfg { port: 8787, ..Default::default() });
+    *shared().path.lock().unwrap() = path;
+    let enabled = cfg.enabled && !cfg.hash.is_empty();
+    *shared().cfg.lock().unwrap() = cfg;
+    if enabled {
+        let _ = start();
+    }
+    let app = app.clone();
+    thread::spawn(move || capture_loop(app));
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    enabled: bool,
+    port: u16,
+    /// Só quando o usuário digita uma senha nova.
+    password: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_monitor() -> Status {
+    status(None)
+}
+
+#[tauri::command]
+pub async fn set_monitor(settings: Settings) -> Result<Status, String> {
+    {
+        let mut cfg = shared().cfg.lock().unwrap();
+        if let Some(p) = settings.password.filter(|p| !p.is_empty()) {
+            if p.chars().count() < 6 {
+                return Err("A senha precisa ter pelo menos 6 caracteres.".into());
+            }
+            cfg.salt = uuid::Uuid::new_v4().simple().to_string();
+            cfg.hash = hash_password(&cfg.salt, &p);
+            shared().sessions.lock().unwrap().clear();
+        }
+        if settings.enabled && cfg.hash.is_empty() {
+            return Err("Defina uma senha para ligar o monitoramento.".into());
+        }
+        cfg.enabled = settings.enabled;
+        cfg.port = if settings.port >= 1024 { settings.port } else { 8787 };
+        save(&cfg);
+    }
+    if settings.enabled {
+        if let Err(e) = start() {
+            return Ok(status(Some(e)));
+        }
+    } else {
+        stop();
+    }
+    Ok(status(None))
+}
+
+#[tauri::command]
+pub fn set_monitor_meta(meta: Vec<Meta>) {
+    let keys: Vec<String> = meta.iter().map(|m| m.key.clone()).collect();
+    *shared().meta.lock().unwrap() = meta;
+    shared().captures.lock().unwrap().retain(|k, _| keys.contains(k));
+}
+
+// ---------------- Captura ----------------
+
+fn capture_loop(app: AppHandle) {
+    loop {
+        thread::sleep(CAPTURE_EVERY);
+        let s = shared();
+        let watching = s.last_view.lock().unwrap().is_some_and(|t| t.elapsed() < VIEWER_TTL);
+        if !watching || s.server.lock().unwrap().is_none() {
+            continue;
+        }
+        let keys: Vec<String> = s.meta.lock().unwrap().iter().filter(|m| matches!(m.state.as_str(), "live" | "background" | "loading")).map(|m| m.key.clone()).collect();
+        for key in keys {
+            if let Some(wv) = app.get_webview(&crate::label(&key)) {
+                capture(&wv, key);
+            }
+        }
+    }
+}
+
+fn store(key: String, jpeg: Vec<u8>) {
+    if !jpeg.is_empty() {
+        shared().captures.lock().unwrap().insert(key, Capture { jpeg: Arc::new(jpeg), at: now_ms() });
+    }
+}
+
+#[cfg(windows)]
+fn capture(wv: &tauri::Webview, key: String) {
+    let _ = wv.with_webview(move |pw| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use windows::Win32::System::Com::{STREAM_SEEK_SET, STATSTG, STATFLAG_NONAME};
+        use windows::Win32::UI::Shell::SHCreateMemStream;
+        let Ok(core) = pw.controller().CoreWebView2() else { return };
+        let Some(stream) = SHCreateMemStream(None) else { return };
+        let s2 = stream.clone();
+        let handler = webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |hr| {
+            if hr.is_ok() {
+                let mut stat = STATSTG::default();
+                if s2.Stat(&mut stat, STATFLAG_NONAME).is_ok() && s2.Seek(0, STREAM_SEEK_SET, None).is_ok() {
+                    let mut buf = vec![0u8; stat.cbSize as usize];
+                    let mut read = 0u32;
+                    if s2.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut read)).is_ok() {
+                        buf.truncate(read as usize);
+                        store(key, buf);
+                    }
+                }
+            }
+            Ok(())
+        }));
+        let _ = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, &stream, &handler);
+    });
+}
+
+#[cfg(not(windows))]
+fn capture(_: &tauri::Webview, _: String) {}
+
+// ---------------- HTTP ----------------
+
+fn header(k: &str, v: &str) -> Header {
+    Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap()
+}
+
+fn security(r: Response<std::io::Cursor<Vec<u8>>>) -> Response<std::io::Cursor<Vec<u8>>> {
+    r.with_header(header("X-Frame-Options", "DENY"))
+        .with_header(header("X-Content-Type-Options", "nosniff"))
+        .with_header(header("Referrer-Policy", "no-referrer"))
+        .with_header(header("Cache-Control", "no-store"))
+}
+
+fn html(body: String, code: u16) -> Response<std::io::Cursor<Vec<u8>>> {
+    security(Response::from_string(body).with_status_code(code).with_header(header("Content-Type", "text/html; charset=utf-8")))
+}
+
+fn session_of(req: &Request) -> Option<String> {
+    let cookie = req.headers().iter().find(|h| h.field.equiv("Cookie"))?.value.as_str().to_string();
+    let token = cookie.split(';').map(str::trim).find_map(|c| c.strip_prefix("bgs_session="))?.to_string();
+    let mut sessions = shared().sessions.lock().unwrap();
+    sessions.retain(|_, t| t.elapsed() < SESSION_TTL);
+    sessions.contains_key(&token).then_some(token)
+}
+
+fn url_decode(s: &str) -> String {
+    let hex = |c: u8| (c as char).to_digit(16).map(|v| v as u8);
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                match (hex(b[i + 1]), hex(b[i + 2])) {
+                    (Some(h), Some(l)) => {
+                        out.push(h * 16 + l);
+                        i += 2;
+                    }
+                    _ => out.push(b'%'),
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn login_page(error: &str) -> String {
+    PAGE.replace("{{MODE}}", "login").replace("{{ERROR}}", error)
+}
+
+fn handle(mut req: Request) {
+    let url = req.url().to_string();
+    let path = url.split('?').next().unwrap_or("/").to_string();
+    let method = req.method().clone();
+    let session = session_of(&req);
+
+    let resp = match (method, path.as_str()) {
+        (Method::Post, "/login") => {
+            let mut body = String::new();
+            let _ = req.as_reader().take(4096).read_to_string(&mut body);
+            let password = body.split('&').find_map(|kv| kv.strip_prefix("password=")).map(url_decode).unwrap_or_default();
+            let mut fails = shared().fails.lock().unwrap();
+            if fails.0 >= 5 && fails.1.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+                html(login_page("Muitas tentativas. Aguarde 1 minuto."), 429)
+            } else {
+                let cfg = shared().cfg.lock().unwrap().clone();
+                if !cfg.hash.is_empty() && eq_ct(&hash_password(&cfg.salt, &password), &cfg.hash) {
+                    *fails = (0, None);
+                    let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+                    shared().sessions.lock().unwrap().insert(token.clone(), Instant::now());
+                    security(Response::from_string("").with_status_code(303))
+                        .with_header(header("Location", "/"))
+                        .with_header(header("Set-Cookie", &format!("bgs_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200")))
+                } else {
+                    *fails = (fails.0 + 1, Some(Instant::now()));
+                    html(login_page("Senha incorreta."), 401)
+                }
+            }
+        }
+        (_, "/logout") => {
+            if let Some(t) = &session {
+                shared().sessions.lock().unwrap().remove(t);
+            }
+            security(Response::from_string("").with_status_code(303))
+                .with_header(header("Location", "/"))
+                .with_header(header("Set-Cookie", "bgs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"))
+        }
+        (_, "/manifest.webmanifest") => security(
+            Response::from_string(r##"{"name":"Gaming Suite Monitor","short_name":"Monitor","display":"standalone","background_color":"#07090d","theme_color":"#0c1017","start_url":"/"}"##)
+                .with_header(header("Content-Type", "application/manifest+json")),
+        ),
+        (_, _) if session.is_none() => {
+            if path.starts_with("/api/") || path.starts_with("/img/") {
+                html(String::new(), 401)
+            } else {
+                html(login_page(""), 200)
+            }
+        }
+        (Method::Get, "/") => html(PAGE.replace("{{MODE}}", "app").replace("{{ERROR}}", ""), 200),
+        (Method::Get, "/api/screens") => {
+            *shared().last_view.lock().unwrap() = Some(Instant::now());
+            let caps = shared().captures.lock().unwrap();
+            let list: Vec<serde_json::Value> = shared()
+                .meta
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|m| {
+                    let at = caps.get(&m.key).map(|c| c.at);
+                    serde_json::json!({ "key": m.key, "profile": m.profile, "account": m.account, "state": m.state, "active": m.active, "capturedAt": at })
+                })
+                .collect();
+            security(
+                Response::from_string(serde_json::json!({ "now": now_ms(), "screens": list }).to_string())
+                    .with_header(header("Content-Type", "application/json")),
+            )
+        }
+        (Method::Get, p) if p.starts_with("/img/") => {
+            let key = url_decode(&p[5..]);
+            let jpeg = shared().captures.lock().unwrap().get(&key).map(|c| c.jpeg.clone());
+            match jpeg {
+                Some(j) => security(Response::from_data(j.as_ref().clone()).with_header(header("Content-Type", "image/jpeg"))),
+                None => html(String::new(), 404),
+            }
+        }
+        _ => html("Não encontrado".into(), 404),
+    };
+    let _ = req.respond(resp);
+}

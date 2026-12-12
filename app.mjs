@@ -90,6 +90,7 @@ function updateBadges() {
   const running = config.profiles.filter(p => p.running);
   const total = running.reduce((n, p) => n + p.accounts.length, 0);
   $('#overview-count').textContent = running.length ? `${running.length} ${running.length === 1 ? 'perfil' : 'perfis'} · ${total} tela${total === 1 ? '' : 's'}` : 'Nenhum perfil iniciado';
+  if (native) pushMonitorMeta();
   if (native) $('#ext-status').textContent = 'Clique no título de uma tela para dar som e FPS cheio a ela';
   const n = pool.count();
   $('#resident-count').textContent = native && usageText ? `${n} tela${n === 1 ? '' : 's'} · ${usageText}` : `${n} tela${n === 1 ? '' : 's'} na memória`;
@@ -102,6 +103,19 @@ function toast(message, error = false) {
   const t = $('#toast'); t.textContent = message; t.classList.remove('hidden'); t.classList.toggle('error', error);
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add('hidden'), 6500);
 }
+// Envia nomes e estado das telas para o monitoramento web (só quando algo muda).
+let lastMeta = '';
+function pushMonitorMeta() {
+  const meta = config.profiles.filter(p => p.running).flatMap(p => p.accounts.map(a => {
+    const key = frameKey(p, a);
+    return { key, profile: p.name, account: a.name, state: pool.state(key), active: key === pool.active };
+  }));
+  const sig = JSON.stringify(meta);
+  if (sig === lastMeta) return;
+  lastMeta = sig;
+  tauri.core.invoke('set_monitor_meta', { meta }).catch(() => {});
+}
+
 const hasExt = () => document.documentElement.dataset.bgsExt === '1';
 const current = () => config.profiles.find(p => p.id === config.selected);
 
@@ -340,7 +354,23 @@ $('#overview').onclick = () => change(() => { config.view = 'overview'; });
 $('#run-all').onclick = () => change(() => { const start = config.profiles.some(p => !p.running); config.profiles.forEach(p => p.running = start); });
 $('#run').onclick = () => change(() => { const p = current(); if (p) p.running = !p.running; });
 
+async function loadMonitor() {
+  if (!native) return;
+  try { showMonitor(await tauri.core.invoke('get_monitor')); } catch {}
+}
+function showMonitor(m, error) {
+  $('#mon-enabled').checked = m.enabled;
+  $('#mon-port').value = m.port;
+  $('#mon-password').value = '';
+  $('#mon-pass-hint').textContent = m.hasPassword ? 'Deixe em branco para manter a senha atual.' : 'Defina uma senha para ligar.';
+  const url = m.urls[0];
+  $('#mon-status').innerHTML = error || m.error ? `<span style="color:var(--danger)">${esc(error || m.error)}</span>`
+    : m.running ? `Ligado. No celular, abra <b>${esc(url)}</b> (mesma rede Wi-Fi). Se o Windows perguntar, permita o acesso em redes privadas.`
+    : 'Desligado.';
+}
+
 $('#settings').onclick = () => {
+  loadMonitor();
   if ($('#fps')) $('#fps').value = String(config.inactiveFps ?? 30);
   if ($('#quality')) $('#quality').value = String(config.inactiveQuality ?? 75);
   if ($('#adblock')) $('#adblock').checked = config.adBlock !== false;
@@ -351,7 +381,14 @@ $('#settings').onclick = () => {
   $('#mode-hint').textContent = Object.values(modes).join(' ');
   openDialog($('#settings-dialog'));
 };
-$('#save-settings').onclick = () => {
+$('#save-settings').onclick = async () => {
+  if (native) {
+    try {
+      const m = await tauri.core.invoke('set_monitor', { settings: { enabled: $('#mon-enabled').checked, port: Number($('#mon-port').value) || 8787, password: $('#mon-password').value || null } });
+      if (m.error) { showMonitor(m); toast(m.error, true); return; }
+      if (m.running) toast(`Monitoramento ligado: ${m.urls[0]}`);
+    } catch (e) { toast(String(e), true); return; }
+  }
   const cap = Number($('#cap').value);
   const fps = Number($('#fps')?.value ?? 30), quality = Number($('#quality')?.value ?? 75), adBlock = $('#adblock')?.checked ?? true;
   if (native && adBlock !== config.adBlock) toast('O bloqueador vale para telas abertas a partir de agora. Recarregue as telas (↻) para aplicar.');
@@ -391,7 +428,7 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.4.0 desktop';
+  $('#app-version').textContent = 'v0.5.0 desktop';
   $('#accounts-hint').textContent = 'Cada tela tem login próprio (perfil isolado do WebView2), mas todas dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');

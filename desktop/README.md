@@ -38,3 +38,11 @@ os da versão antiga não são migrados automaticamente, mas o formato é o mesm
    - `WINDOWS_CERTIFICATE`: o .pfx em base64 (`[Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx"))` no PowerShell)
    - `WINDOWS_CERTIFICATE_PASSWORD`: a senha do .pfx
 3. A próxima compilação sai assinada automaticamente. Sem os segredos, o instalador continua sendo gerado sem assinatura.
+
+## Monitoramento web (0.5.0)
+Preferências › Monitoramento web: defina uma senha (mín. 6 caracteres), ligue, e abra no celular o endereço mostrado
+(ex.: `http://192.168.0.10:8787`, mesma rede Wi-Fi). A página mostra uma imagem de cada tela iniciada, atualizada a cada 4 s,
+agrupada por perfil; toque para ampliar. As capturas só acontecem enquanto alguém está com a página aberta.
+Segurança: só o hash da senha é salvo; sessões expiram em 12 h; 5 senhas erradas bloqueiam por 1 minuto.
+A conexão é HTTP sem criptografia, pensada para a rede de casa. Para acessar de fora, use uma VPN como o Tailscale
+em vez de abrir a porta no roteador.

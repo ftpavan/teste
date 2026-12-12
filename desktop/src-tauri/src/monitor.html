@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c1017">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>Gaming Suite Monitor</title>
+<style>
+:root{color-scheme:dark;--bg:#07090d;--panel:#121720;--raise:#1a212d;--line:rgba(255,255,255,.08);--text:#e8edf4;--soft:#aab4c3;--muted:#6f7b8d;--accent:#b7f56b;--accent2:#6bf5c8;--ink:#13200a;--warn:#f5c66b;--bad:#ff7a85;
+  font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text)}
+body{padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+button,input{font:inherit;color:inherit}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:13px;letter-spacing:.6px;text-transform:uppercase}
+.brand i{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;font-style:normal;font-weight:900;font-size:13px;color:var(--ink);background:linear-gradient(135deg,var(--accent),var(--accent2))}
+.brand small{display:block;font-size:9px;letter-spacing:2px;color:var(--muted);font-weight:600}
+/* Login */
+.login{min-height:100svh;display:grid;place-items:center}
+.login form{width:min(360px,100%);display:flex;flex-direction:column;gap:14px;padding:24px;border-radius:18px;background:var(--panel);border:1px solid var(--line)}
+.login h1{margin:8px 0 0;font-size:20px}
+.login p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+input{width:100%;padding:14px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:#0b0f15;font-size:16px}
+input:focus{outline:none;border-color:rgba(183,245,107,.6);box-shadow:0 0 0 3px rgba(183,245,107,.15)}
+.primary{padding:14px;border:0;border-radius:12px;font-weight:800;color:var(--ink);background:linear-gradient(135deg,var(--accent),#9be85a);cursor:pointer}
+.err{color:var(--bad);font-size:13px;min-height:1em}
+/* App */
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;background:linear-gradient(var(--bg) 70%,transparent)}
+.meta{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(183,245,107,.15)}
+.dot.off{background:var(--bad);box-shadow:0 0 0 3px rgba(255,122,133,.15)}
+.ghost{border:1px solid var(--line);background:var(--raise);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--soft);text-decoration:none}
+.summary{display:flex;gap:8px;overflow-x:auto;padding-bottom:10px;scrollbar-width:none}
+.chip{flex:none;padding:6px 10px;border-radius:20px;font-size:12px;border:1px solid var(--line);background:var(--panel);color:var(--soft);font-variant-numeric:tabular-nums}
+.chip b{color:var(--text)}
+.group{margin:14px 0 8px;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:10px}
+.card{border-radius:14px;overflow:hidden;background:var(--panel);border:1px solid var(--line);cursor:pointer}
+.card.active{border-color:rgba(183,245,107,.45)}
+.shot{position:relative;aspect-ratio:16/10;background:#0b0f15 center/cover no-repeat;display:grid;place-items:center}
+.shot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.shot span{font-size:12px;color:var(--muted);padding:12px;text-align:center}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px}
+.bar strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{flex:none;font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:20px;background:rgba(183,245,107,.12);color:var(--accent)}
+.pill.parked,.pill.suspended{background:rgba(245,198,107,.12);color:var(--warn)}
+.pill.unloaded,.pill.queued{background:rgba(255,255,255,.06);color:var(--muted)}
+.age{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.stale .age{color:var(--warn)}
+.empty{margin-top:30vh;text-align:center;color:var(--muted);font-size:14px}
+/* Visualização ampliada */
+.viewer{position:fixed;inset:0;z-index:20;background:#000;display:flex;flex-direction:column}
+.viewer[hidden]{display:none}
+.viewer img{flex:1;min-height:0;width:100%;object-fit:contain}
+.viewer .bar{padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:#0c1017}
+.viewer .hint{padding:8px 14px calc(10px + env(safe-area-inset-bottom));font-size:11px;color:var(--muted);text-align:center;background:#0c1017}
+@media (orientation:landscape) and (max-height:500px){.viewer .bar,.viewer .hint{display:none}}
+</style>
+</head>
+<body data-mode="{{MODE}}">
+<main class="login" id="login" hidden>
+  <form method="post" action="/login">
+    <div class="brand"><i>BG</i><div>Browser Gaming<small>Suite / Monitor</small></div></div>
+    <h1>Ver as telas</h1>
+    <p>Digite a senha definida em Preferências › Monitoramento web, no app do computador.</p>
+    <input type="password" name="password" id="password" autocomplete="current-password" placeholder="Senha" required autofocus>
+    <div class="err">{{ERROR}}</div>
+    <button class="primary" type="submit">Entrar</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div class="brand"><i>BG</i><div>Browser Gaming<small>Suite / Monitor</small></div></div>
+    <div class="meta"><span class="dot" id="dot"></span><span id="clock">—</span><a class="ghost" href="/logout">Sair</a></div>
+  </header>
+  <div class="summary" id="summary"></div>
+  <div id="list"></div>
+</div>
+
+<div class="viewer" id="viewer" hidden>
+  <div class="bar"><strong id="v-title"></strong><span class="age" id="v-age"></span><button class="ghost" id="v-close">Fechar</button></div>
+  <img id="v-img" alt="">
+  <div class="hint">Toque na imagem para fechar · Gire o celular para ver maior</div>
+</div>
+
+<script>
+(() => {
+  const mode = document.body.dataset.mode;
+  const $ = s => document.querySelector(s);
+  if (mode !== 'app') { $('#login').hidden = false; return; }
+  $('#app').hidden = false;
+
+  const LABEL = { live: 'Ativa', background: 'Em segundo plano', loading: 'Carregando', parked: 'Congelada', suspended: 'Suspensa', unloaded: 'Descarregada', queued: 'Na fila', stopped: 'Parada' };
+  const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ago = (now, t) => { if (!t) return 'sem imagem'; const s = Math.max(0, Math.round((now - t) / 1000)); return s < 60 ? `há ${s} s` : `há ${Math.round(s / 60)} min`; };
+  let data = { now: 0, screens: [] }, open = null, timer = 0, structure = '';
+  const imgs = new Map(); // key -> último capturedAt carregado
+
+  function render() {
+    const { now, screens } = data;
+    const live = screens.filter(s => ['live', 'background', 'loading'].includes(s.state)).length;
+    $('#summary').innerHTML = `<span class="chip"><b>${screens.length}</b> telas</span><span class="chip"><b>${live}</b> rodando</span>` +
+      (screens.length - live ? `<span class="chip"><b>${screens.length - live}</b> pausadas</span>` : '');
+    if (!screens.length) { $('#list').innerHTML = '<p class="empty">Nenhum perfil iniciado no computador.</p>'; structure = ''; return; }
+    const sig = JSON.stringify(screens.map(s => [s.key, s.profile, s.account]));
+    if (sig !== structure) {
+      structure = sig; imgs.clear();
+      const groups = new Map();
+      for (const s of screens) { if (!groups.has(s.profile)) groups.set(s.profile, []); groups.get(s.profile).push(s); }
+      $('#list').innerHTML = [...groups].map(([name, list]) => `<div class="group">${esc(name)}</div><div class="grid">${list.map(s =>
+        `<article class="card" data-key="${esc(s.key)}"><div class="shot"><span>Aguardando a primeira imagem…</span></div><div class="bar"><strong>${esc(s.account)}</strong><span class="age"></span><span class="pill"></span></div></article>`).join('')}</div>`).join('');
+    }
+    for (const s of screens) {
+      const card = document.querySelector(`.card[data-key="${CSS.escape(s.key)}"]`); if (!card) continue;
+      card.classList.toggle('active', !!s.active);
+      card.classList.toggle('stale', !!s.capturedAt && now - s.capturedAt > 20000);
+      const pill = card.querySelector('.pill'); pill.className = `pill ${s.state}`; pill.textContent = (s.active ? '🔊 ' : '') + (LABEL[s.state] || s.state);
+      card.querySelector('.age').textContent = ago(now, s.capturedAt);
+      if (s.capturedAt && imgs.get(s.key) !== s.capturedAt) {
+        imgs.set(s.key, s.capturedAt);
+        const shot = card.querySelector('.shot');
+        const img = new Image(); img.alt = ''; img.decoding = 'async';
+        img.onload = () => { shot.replaceChildren(img); };
+        img.src = `/img/${encodeURIComponent(s.key)}?t=${s.capturedAt}`;
+      }
+    }
+    if (open) showViewer(open);
+  }
+
+  function showViewer(key) {
+    const s = data.screens.find(x => x.key === key); if (!s) return closeViewer();
+    open = key; $('#viewer').hidden = false;
+    $('#v-title').textContent = `${s.profile} · ${s.account}`;
+    $('#v-age').textContent = ago(data.now, s.capturedAt);
+    if (s.capturedAt && $('#v-img').dataset.t !== String(s.capturedAt)) { $('#v-img').dataset.t = s.capturedAt; $('#v-img').src = `/img/${encodeURIComponent(key)}?t=${s.capturedAt}`; }
+  }
+  function closeViewer() { open = null; $('#viewer').hidden = true; }
+  $('#list').addEventListener('click', e => { const c = e.target.closest('.card'); if (c) showViewer(c.dataset.key); });
+  $('#viewer').addEventListener('click', closeViewer);
+
+  async function poll() {
+    clearTimeout(timer);
+    if (document.hidden) return;
+    try {
+      const r = await fetch('/api/screens', { cache: 'no-store', credentials: 'same-origin' });
+      if (r.status === 401) { location.reload(); return; }
+      data = await r.json();
+      $('#dot').classList.remove('off');
+      $('#clock').textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      render();
+    } catch { $('#dot').classList.add('off'); $('#clock').textContent = 'sem conexão'; }
+    timer = setTimeout(poll, 4000);
+  }
+  document.addEventListener('visibilitychange', poll);
+  poll();
+})();
+</script>
+</body>
+</html>

@@ -15,6 +15,8 @@ use std::{
     },
 };
 
+mod monitor;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{
@@ -535,7 +537,7 @@ pub fn run() {
         .manage(FpsMap::default())
         .manage(Settings::default())
         .manage(Monitor(Mutex::new(sysinfo::System::new())))
-        .invoke_handler(tauri::generate_handler![sync_views, set_options, browser_action, get_config, save_config, get_usage])
+        .invoke_handler(tauri::generate_handler![sync_views, set_options, browser_action, get_config, save_config, get_usage, monitor::get_monitor, monitor::set_monitor, monitor::set_monitor_meta])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Browser Gaming Suite")
@@ -551,6 +553,7 @@ pub fn run() {
                 }
             });
             tray(app.handle())?;
+            monitor::init(app.handle());
             let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
             window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
