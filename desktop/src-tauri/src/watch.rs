@@ -1,5 +1,5 @@
 //! Vigia das telas: uma vez por minuto, em cada tela rodando,
-//! - tira uma miniatura minúscula (160 px de largura) e compara com a anterior: se ficar
+//! - tira uma captura em baixa qualidade e compara com a anterior: se ficar
 //!   idêntica por N minutos, a tela provavelmente travou ("parada");
 //! - verifica se a página mostra um campo de senha visível ou está numa URL de login
 //!   ("pedindo login"), o que indica que a sessão caiu.
@@ -18,7 +18,6 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Webview};
 
 const EVERY: Duration = Duration::from_secs(60);
-const THUMB_WIDTH: f64 = 160.0;
 
 /// Campo de senha visível (na página principal) ou URL típica de login.
 const PROBE: &str = r#"(() => {
@@ -152,11 +151,9 @@ fn check(app: AppHandle, wv: Webview, key: String) {
         if crate::options(&app).freeze_minutes == 0 || w < 1.0 || h < 1.0 {
             return;
         }
-        let params = serde_json::json!({
-            "format": "jpeg", "quality": 40,
-            "clip": { "x": 0, "y": 0, "width": w, "height": h, "scale": (THUMB_WIDTH / w).min(1.0) }
-        })
-        .to_string();
+        // Sem "clip"/"scale": no WebView2 visível, eles fazem o Chromium emular outro tamanho
+        // de tela durante a captura, e a tela pisca em branco. A captura simples não mexe no layout.
+        let params = r#"{"format":"jpeg","quality":20,"optimizeForSpeed":true}"#.to_string();
         let wv3 = wv2.clone();
         crate::cdp(&wv2, "Page.captureScreenshot", params, move |r| {
             let Some(data) = r.as_ref().and_then(|r| r["data"].as_str()) else { return };

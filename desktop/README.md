@@ -49,7 +49,7 @@ em vez de abrir a porta no roteador.
 
 ## Vigia e controle pelo celular (0.6.0)
 
-- **Vigia das telas** (Preferências › Vigia das telas): a cada 60 s, cada tela rodando gera uma miniatura de 160 px que é comparada com a anterior. Imagem idêntica por 5/10/20/30 min marca a tela como **parada**. Um campo de senha visível ou uma URL de login marca **pedindo login** (precisa aparecer em duas verificações seguidas). Os avisos aparecem no título da tela, na barra lateral e no celular. Opcional: recarregar sozinho as telas paradas (desligado por padrão; nunca recarrega uma tela que está pedindo login).
+- **Vigia das telas** (Preferências › Vigia das telas): a cada 60 s, cada tela rodando gera uma captura em baixa qualidade que é comparada com a anterior. Imagem idêntica por 5/10/20/30 min marca a tela como **parada**. Um campo de senha visível ou uma URL de login marca **pedindo login** (precisa aparecer em duas verificações seguidas). Os avisos aparecem no título da tela, na barra lateral e no celular. Opcional: recarregar sozinho as telas paradas (desligado por padrão; nunca recarrega uma tela que está pedindo login).
 - **Controle pelo celular**: ao abrir uma tela no monitoramento, os botões permitem tornar a tela ativa no computador, recarregar e silenciar tudo. Com **🖱 Controle** ligado, tocar na imagem clica no jogo naquele ponto (via DevTools `Input.dispatchMouseEvent`). A tela aberta é atualizada a cada 1,5 s.
 - As ações exigem a sessão do monitoramento e o cabeçalho `X-BGS`, que outros sites não conseguem enviar.
 - Atenção: alguns jogos proíbem automação nos termos de uso. O clique remoto é um clique manual seu, à distância, mas a responsabilidade pelo uso é de quem joga.
@@ -61,3 +61,5 @@ Opção em Preferências (ligada por padrão): um script roda em todos os frames
 0.6.2: se o vídeo fica "tocando" sem avançar (carregando sem parar) por 15 s, o script pausa e dá play; se continuar travado mais 15 s, recarrega só o player da Twitch (no máximo uma vez a cada 2 minutos).
 
 0.6.3: fundo escuro (#07090d) na janela e em todas as webviews, no lugar do branco padrão do WebView2, para acabar com o flash branco ao criar, mostrar ou trocar de página.
+
+0.6.4: o vigia não usa mais captura com `clip`/`scale`, que fazia o Chromium emular outro tamanho de tela e todas as telas piscarem em branco uma vez por minuto.
