@@ -8,7 +8,7 @@ export const modes = {
 };
 
 export function initialConfig() {
-  return { version: 1, profiles: [], categories: [], selected: null, mode: 'balanced', layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile', inactiveFps: 30, inactiveQuality: 75, adBlock: true, watch: true, freezeMinutes: 10, autoReload: false };
+  return { version: 1, profiles: [], categories: [], selected: null, mode: 'balanced', layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile', inactiveFps: 30, inactiveQuality: 75, adBlock: true, watch: true, freezeMinutes: 10, autoReload: false, keepTwitch: true };
 }
 
 export function normalizeConfig(raw) {
@@ -35,6 +35,7 @@ export function normalizeConfig(raw) {
   c.watch = c.watch !== false;
   c.freezeMinutes = [0, 5, 10, 20, 30].includes(c.freezeMinutes) ? c.freezeMinutes : 10;
   c.autoReload = c.autoReload === true;
+  c.keepTwitch = c.keepTwitch !== false;
   c.residentCap = Number.isInteger(c.residentCap) && c.residentCap >= 0 ? Math.min(c.residentCap, 32) : 0;
   return c;
 }

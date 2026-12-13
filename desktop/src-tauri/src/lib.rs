@@ -28,8 +28,9 @@ use tauri::{
 /// Precisam ser idênticos em todas as webviews que dividem a pasta de dados.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,MediaRouter \
 --disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability \
---no-pings --disable-breakpad";
+--no-pings --disable-breakpad --autoplay-policy=no-user-gesture-required";
 const FPS_SCRIPT: &str = include_str!("fps.js");
+const TWITCH_SCRIPT: &str = include_str!("twitch.js");
 const BACKGROUND_FPS: u32 = 15;
 const OFFSCREEN: f64 = -30000.0;
 
@@ -292,7 +293,7 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
     }
     let window = app.get_window("main").ok_or("janela principal não encontrada")?;
     let key = t.key.clone();
-    let builder = WebviewBuilder::new(label(&t.key), WebviewUrl::External(url))
+    let mut builder = WebviewBuilder::new(label(&t.key), WebviewUrl::External(url))
         .additional_browser_args(BROWSER_ARGS)
         .profile_identifier(profile_id(&t.account))
         .initialization_script(FPS_SCRIPT)
@@ -315,6 +316,10 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
                 }
             }
         });
+    if options(app).keep_twitch {
+        // Em todos os frames: o player da Twitch costuma vir num iframe de outro domínio.
+        builder = builder.initialization_script_for_all_frames(TWITCH_SCRIPT);
+    }
     let wv = window
         .add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0)))
         .map_err(|e| e.to_string())?;
@@ -453,11 +458,13 @@ struct Options {
     freeze_minutes: u32,
     /// Recarregar sozinho as telas paradas.
     auto_reload: bool,
+    /// Dar play sozinho nos players da Twitch que pararem (telas abertas daqui em diante).
+    keep_twitch: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true, watch: true, freeze_minutes: 10, auto_reload: false }
+        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true, watch: true, freeze_minutes: 10, auto_reload: false, keep_twitch: true }
     }
 }
 
@@ -478,6 +485,7 @@ fn set_options(settings: State<Settings>, options: Options) {
             watch: options.watch,
             freeze_minutes: options.freeze_minutes.min(240),
             auto_reload: options.auto_reload,
+            keep_twitch: options.keep_twitch,
         };
     }
 }

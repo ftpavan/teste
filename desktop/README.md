@@ -53,3 +53,7 @@ em vez de abrir a porta no roteador.
 - **Controle pelo celular**: ao abrir uma tela no monitoramento, os botões permitem tornar a tela ativa no computador, recarregar e silenciar tudo. Com **🖱 Controle** ligado, tocar na imagem clica no jogo naquele ponto (via DevTools `Input.dispatchMouseEvent`). A tela aberta é atualizada a cada 1,5 s.
 - As ações exigem a sessão do monitoramento e o cabeçalho `X-BGS`, que outros sites não conseguem enviar.
 - Atenção: alguns jogos proíbem automação nos termos de uso. O clique remoto é um clique manual seu, à distância, mas a responsabilidade pelo uso é de quem joga.
+
+## Twitch tocando sozinha (0.6.1)
+
+Opção em Preferências (ligada por padrão): um script roda em todos os frames das telas e, só em páginas `*.twitch.tv` (inclusive o player embutido em sites como o huntera.com.br), dá play de novo quando o vídeo fica parado por uns 4 segundos. Se o play for recusado, clica nos botões da própria Twitch ("play", aviso de conteúdo). O WebView2 roda com `--autoplay-policy=no-user-gesture-required`. Vale para telas abertas depois de ligar a opção.
