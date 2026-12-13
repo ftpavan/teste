@@ -57,3 +57,5 @@ em vez de abrir a porta no roteador.
 ## Twitch tocando sozinha (0.6.1)
 
 Opção em Preferências (ligada por padrão): um script roda em todos os frames das telas e, só em páginas `*.twitch.tv` (inclusive o player embutido em sites como o huntera.com.br), dá play de novo quando o vídeo fica parado por uns 4 segundos. Se o play for recusado, clica nos botões da própria Twitch ("play", aviso de conteúdo). O WebView2 roda com `--autoplay-policy=no-user-gesture-required`. Vale para telas abertas depois de ligar a opção.
+
+0.6.2: se o vídeo fica "tocando" sem avançar (carregando sem parar) por 15 s, o script pausa e dá play; se continuar travado mais 15 s, recarrega só o player da Twitch (no máximo uma vez a cada 2 minutos).
