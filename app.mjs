@@ -449,7 +449,7 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.6.2 desktop';
+  $('#app-version').textContent = 'v0.6.3 desktop';
   $('#accounts-hint').textContent = 'Cada tela tem login próprio (perfil isolado do WebView2), mas todas dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');

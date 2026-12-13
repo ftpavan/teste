@@ -33,6 +33,9 @@ const FPS_SCRIPT: &str = include_str!("fps.js");
 const TWITCH_SCRIPT: &str = include_str!("twitch.js");
 const BACKGROUND_FPS: u32 = 15;
 const OFFSCREEN: f64 = -30000.0;
+/// Fundo escuro do app: aparece no lugar do branco padrão do WebView2 enquanto uma tela
+/// cria, mostra, redimensiona ou troca de página (evita o "flash" branco).
+const BACKGROUND: tauri::window::Color = tauri::window::Color(7, 9, 13, 255);
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 struct Rect {
@@ -296,6 +299,7 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
     let mut builder = WebviewBuilder::new(label(&t.key), WebviewUrl::External(url))
         .additional_browser_args(BROWSER_ARGS)
         .profile_identifier(profile_id(&t.account))
+        .background_color(BACKGROUND)
         .initialization_script(FPS_SCRIPT)
         // Sem isto o wry recusa todo window.open, e os logins por pop-up (Google, Facebook,
         // Discord…) não abrem. Allow usa a janela pop-up padrão do WebView2, no mesmo perfil
@@ -633,6 +637,7 @@ pub fn run() {
                 .title("Browser Gaming Suite")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 600.0)
+                .background_color(BACKGROUND)
                 .build()?;
             // Fechar a janela só esconde: os jogos continuam rodando pela bandeja.
             let w = window.clone();
@@ -649,6 +654,7 @@ pub fn run() {
             window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
                     .additional_browser_args(BROWSER_ARGS)
+                    .background_color(BACKGROUND)
                     .auto_resize(),
                 LogicalPosition::new(0.0, 0.0),
                 size,
