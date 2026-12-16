@@ -1,4 +1,4 @@
-# Browser Gaming Suite — desktop (Windows) v0.6.0
+# Browser Gaming Suite — desktop (Windows) v0.8.0
 
 App desktop novo, escrito do zero em Tauri 2.13 + WebView2. A interface é a mesma da versão web (`desktop/src` usa os mesmos arquivos).
 
@@ -67,3 +67,16 @@ Opção em Preferências (ligada por padrão): um script roda em todos os frames
 ## Limite de RAM (0.7.0)
 
 Sites de jogos e players de vídeo abertos por muitas horas acumulam memória (vazamento dos próprios sites). Em Preferências › "Reciclar telas quando o app passar de" (padrão 8 GB): a cada 20 s o app mede a RAM de toda a árvore de processos; acima do limite, recarrega as telas uma por vez, a mais antiga primeiro, até a RAM ficar abaixo de 70% do limite. Depois espera 30 min antes de outro ciclo. O player da Twitch também se recarrega sozinho a cada 2 horas.
+
+## Navegador estilo Zen (0.8.0)
+
+- **Abas verticais** na barra lateral. As primeiras de cada espaço são as abas principais (o jogo, uma por conta); depois vêm as abas extras (qualquer site). ✕ ou clique do meio fecha uma aba extra.
+- **Espaços = perfis**, trocados pelos ícones no rodapé (Alt+1…9). ☰ abre a lista completa com categorias, "Todas as telas" e a criação de espaços.
+- **Containers = contas**: cada conta tem cor e login isolados (perfil WebView2 próprio). Uma aba nova abre no container da aba atual (Ctrl+T) ou no escolhido em "＋ Nova aba".
+- **Barra de endereço** com busca (Google) e voltar/avançar/recarregar.
+- **Mosaico** mostra todas as abas do espaço lado a lado (3 colunas com 5 ou mais, 4 com 10 ou mais); **Individual** mostra a aba selecionada; **Todas as telas** continua mostrando tudo de todos os espaços.
+- **Modo compacto** (◧ ou Ctrl+Alt+C): barra lateral só com ícones.
+- **Atalhos**, também com o foco dentro de uma página: Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+L, Ctrl+Tab, Ctrl+1…9, Alt+1…9, Alt+O, Alt+G, Ctrl+Alt+C. Zoom (Ctrl +/−/0), busca na página (Ctrl+F) e Alt+←/→ são os do próprio WebView2.
+- Links "abrir em nova aba" viram aba no mesmo container; pop-ups com tamanho definido (logins do Google, Discord…) continuam como janela.
+- Clicar dentro de uma página a torna a aba ativa (som e FPS cheio).
+- Trocar de aba custa cerca de 2–3 ms de JavaScript na interface (medido com 23 abas); as páginas não recarregam.

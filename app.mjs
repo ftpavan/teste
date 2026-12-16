@@ -1,4 +1,4 @@
-import { initialConfig, normalizeConfig, validUrl, visibleAccounts, residentKeys, frameKey, overviewTiles, defaultCap, escapeHtml as esc, modes, moveProfile, removeCategory, uid, MAX_ACCOUNTS } from './model.mjs';
+import { initialConfig, normalizeConfig, validUrl, visibleTabs, tabsOf, residentMap, containerColor, toUrl, overviewTiles, defaultCap, escapeHtml as esc, modes, moveProfile, removeCategory, uid, MAX_ACCOUNTS, MAX_TABS } from './model.mjs';
 import { createFramePool } from './frames.mjs';
 import { createNativePool } from './native-pool.mjs';
 
@@ -57,8 +57,7 @@ function syncFrames() {
   const visible = [...document.querySelectorAll('.screen-content[data-key]')]
     .filter(el => el.classList.contains('webview-host'))
     .map(el => ({ key: el.dataset.key, url: el.dataset.url, host: el }));
-  const resident = new Map();
-  for (const prof of config.profiles) if (prof.running) for (const a of prof.accounts) resident.set(frameKey(prof, a), prof.url);
+  const resident = residentMap(config);
   pool.sync({ visible, resident, mode: config.mode, cap: capValue() });
   updateBadges();
   markActive();
@@ -97,7 +96,7 @@ function updateBadges() {
     const prof = config.profiles.find(x => x.id === el.dataset.usage);
     if (!prof) continue;
     if (!prof.running) { el.textContent = 'Parado'; continue; }
-    const keys = prof.accounts.map(a => frameKey(prof, a));
+    const keys = tabsOf(prof).filter(t => t.url).map(t => t.key);
     const loaded = keys.filter(k => pool.has(k)).length;
     const active = keys.filter(k => ['live', 'background', 'loading'].includes(pool.state(k))).length;
     const alerts = keys.filter(k => health.has(k)).length;
@@ -105,10 +104,11 @@ function updateBadges() {
     el.textContent = alerts ? `⚠ ${alerts} com alerta · ${active} ativa${active === 1 ? '' : 's'}` : `${active} ativa${active === 1 ? '' : 's'} · ${loaded}/${keys.length} na memória`;
   }
   const running = config.profiles.filter(p => p.running);
-  const total = running.reduce((n, p) => n + p.accounts.length, 0);
+  const total = running.reduce((n, p) => n + tabsOf(p).filter(t => t.url).length, 0);
   $('#overview-count').textContent = running.length ? `${running.length} ${running.length === 1 ? 'perfil' : 'perfis'} · ${total} tela${total === 1 ? '' : 's'}` : 'Nenhum perfil iniciado';
   if (native) { pushMonitorMeta(); applyHealth(); }
-  if (native) $('#ext-status').textContent = 'Clique no título de uma tela para dar som e FPS cheio a ela';
+  if (native) $('#ext-status').textContent = 'Ctrl+T nova aba · Ctrl+L endereço · Ctrl+Alt+C compacto';
+  updateDots();
   const n = pool.count();
   $('#resident-count').textContent = native && usageText ? `${n} tela${n === 1 ? '' : 's'} · ${usageText}` : `${n} tela${n === 1 ? '' : 's'} na memória`;
   if (!native) $('#ext-status').textContent = hasExt() ? 'Extensão ativa: sites bloqueados liberados' : 'Extensão não instalada';
@@ -123,9 +123,9 @@ function toast(message, error = false) {
 // Envia nomes e estado das telas para o monitoramento web (só quando algo muda).
 let lastMeta = '';
 function pushMonitorMeta() {
-  const meta = config.profiles.filter(p => p.running).flatMap(p => p.accounts.map(a => {
-    const key = frameKey(p, a);
-    return { key, profile: p.name, account: a.name, state: pool.state(key), active: key === pool.active };
+  const meta = config.profiles.filter(p => p.running).flatMap(p => tabsOf(p).filter(t => t.url).map(t => {
+    const key = t.key;
+    return { key, profile: p.name, account: t.kind === 'main' ? t.account.name : `${t.account.name} · ${titleOf(t)}`, state: pool.state(key), active: key === pool.active };
   }));
   const sig = JSON.stringify(meta);
   if (sig === lastMeta) return;
@@ -142,57 +142,164 @@ function change(fn) {
   catch (e) { config = previous; render(); toast(String(e), true); }
 }
 
+// ---------- Abas (estilo navegador) ----------
+const liveUrl = new Map(), liveTitle = new Map(), closedTabs = [];
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+function titleOf(t) {
+  const title = liveTitle.get(t.key) || t.tab?.title || '';
+  if (t.kind === 'main') return t.account.name;
+  return title || hostOf(liveUrl.get(t.key) || t.url) || 'Nova aba';
+}
+const subtitleOf = t => t.kind === 'main' ? (liveTitle.get(t.key) || hostOf(liveUrl.get(t.key) || t.url)) : t.account.name;
+function findTab(key) {
+  for (const p of config.profiles) { const t = tabsOf(p).find(x => x.key === key); if (t) return { profile: p, tab: t }; }
+  return null;
+}
+// Aba "atual": a selecionada no modo individual, ou a ativa (com som) no mosaico.
+function currentTab() {
+  if (config.view === 'overview') return findTab(pool.active)?.tab || null;
+  const tabs = tabsOf(current());
+  // Mosaico: a mesma regra de markActive (a ativa, ou a primeira aba aberta).
+  if (config.layout === 'grid') return tabs.find(t => t.key === pool.active && t.url) || tabs.find(t => t.url) || tabs[config.focused] || null;
+  return tabs[config.focused] || tabs[0] || null;
+}
+function siteIcon(url, fallback) {
+  let origin = '';
+  try { origin = new URL(url).origin; } catch {}
+  const text = esc(String(fallback || '?').slice(0, 2).toUpperCase());
+  return origin ? `<img class="profile-icon" src="${esc(origin)}/favicon.ico" alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer" data-fallback="${text}">` : text;
+}
+
 function render() {
   const overview = config.view === 'overview';
   const p = overview ? null : current();
+  document.body.classList.toggle('compact', !!config.compact);
   $('#profile-count').textContent = String(config.profiles.length).padStart(2, '0');
   renderCategories();
+  renderSpaces();
+  $('#tabs-panel').classList.toggle('hidden', config.panel === 'spaces');
+  $('#spaces-panel').classList.toggle('hidden', config.panel !== 'spaces');
+  $('#spaces-toggle').classList.toggle('selected', config.panel === 'spaces');
   $('#overview').classList.toggle('selected', overview);
+  $('#overview-mini').classList.toggle('selected', overview);
   const anyStopped = config.profiles.some(x => !x.running);
   $('#profile-title').textContent = overview ? 'Todas as telas' : (p?.name || 'Browser Gaming Suite');
-  $('#profile-sub').textContent = overview ? 'Todos os perfis iniciados, lado a lado' : (p ? new URL(p.url).hostname : '');
+  $('#profile-sub').textContent = overview ? 'Todos os espaços iniciados' : (p ? hostOf(p.url) : 'Crie um espaço para começar');
+  $('#space-icon').innerHTML = overview ? '▦' : p ? siteIcon(p.url, p.name) : 'BG';
   document.title = overview ? 'Todas as telas · Browser Gaming Suite' : p ? `${p.name} · Browser Gaming Suite` : 'Browser Gaming Suite';
   $('#edit-profile').classList.toggle('hidden', !p);
   $('#run').classList.toggle('hidden', !p);
   $('#run-all').classList.toggle('hidden', !overview || !config.profiles.length);
   $('#run-all').textContent = anyStopped ? '▶ Iniciar todos' : '■ Parar todos';
   $('#grid').parentElement.querySelectorAll('#grid,#single').forEach(b => b.classList.toggle('hidden', overview));
-  $('#run').textContent = p?.running ? '■ Parar perfil' : '▶ Iniciar perfil';
+  $('#run').textContent = p?.running ? '■' : '▶';
+  $('#run').title = p?.running ? 'Parar espaço (fecha as abas da memória)' : 'Iniciar espaço';
+  $('#run').classList.toggle('running', !!p?.running);
   $('#mode').value = config.mode; $('#mode').title = modes[config.mode];
   $('#visuals').textContent = config.visualsHidden ? '◉ Mostrar telas' : '◌ Sem visuais';
   $('#visuals').classList.toggle('active', !!config.visualsHidden);
   $('#visuals').setAttribute('aria-pressed', String(!!config.visualsHidden));
   $('#grid').classList.toggle('active', config.layout === 'grid');
   $('#single').classList.toggle('active', config.layout === 'single');
+  $('#new-tab').classList.toggle('hidden', !p);
   $('#empty').classList.toggle('hidden', !!p || overview);
-  $('#account-tabs').innerHTML = p ? p.accounts.map((a, i) => `<button class="account-tab ${config.focused === i && config.layout === 'single' ? 'selected' : ''}" data-index="${i}" title="Alt+${i + 1}"><span>0${i + 1}</span> ${esc(a.name)}</button>`).join('') : '';
   overview ? renderOverview() : renderScreens(p);
   syncFrames();
+  updateChrome();
 }
 
-// Os hosts só são recriados quando a estrutura muda; os iframes nunca são recriados por isso.
+// Partes que mudam com a navegação (títulos, endereço): sem recriar as telas.
+function updateChrome() {
+  renderTabs();
+  const t = currentTab();
+  const url = $('#url');
+  if (document.activeElement !== url) url.value = t ? (liveUrl.get(t.key) || t.url || '') : '';
+  url.placeholder = t ? `Pesquisar ou digitar endereço · ${t.account.name}` : 'Pesquisar ou digitar endereço';
+  url.style.setProperty('--c', t ? containerColor(findTab(t.key)?.profile || current(), t.account.id) : 'transparent');
+  for (const el of document.querySelectorAll('[data-title-key]')) {
+    const f = findTab(el.dataset.titleKey); if (f) el.textContent = titleOf(f.tab);
+  }
+  for (const el of document.querySelectorAll('[data-sub-key]')) {
+    const f = findTab(el.dataset.subKey); if (f) el.textContent = subtitleOf(f.tab);
+  }
+  for (const el of document.querySelectorAll('[data-icon-key]')) {
+    const f = findTab(el.dataset.iconKey); if (!f) continue;
+    const u = liveUrl.get(f.tab.key) || f.tab.url;
+    if (el.dataset.origin !== hostOf(u)) { el.dataset.origin = hostOf(u); el.innerHTML = siteIcon(u, titleOf(f.tab)); }
+  }
+}
+
+function renderTabs() {
+  const p = config.view === 'overview' ? null : current();
+  const tabs = tabsOf(p), cur = currentTab();
+  const visible = new Set(config.view !== 'overview' && config.layout === 'grid' ? tabs.map(t => t.key) : []);
+  const html = !p ? '' : tabs.map(t => {
+    const color = containerColor(p, t.account.id);
+    const sel = cur?.key === t.key;
+    return `<div class="tab ${sel ? 'selected' : ''} ${visible.has(t.key) && !sel ? 'in-split' : ''} ${t.kind}" data-tab="${t.index}" style="--c:${color}" title="${esc(titleOf(t))}&#10;${esc(t.account.name)}">`
+      + `<span class="tab-icon">${siteIcon(liveUrl.get(t.key) || t.url, titleOf(t))}</span>`
+      + `<span class="tab-text"><span class="tab-title">${esc(titleOf(t))}</span><small class="tab-sub">${esc(subtitleOf(t) || '')}</small></span>`
+      + `<i class="tab-dot" data-dot="${esc(t.key)}"></i>`
+      + (t.kind === 'extra' ? `<button class="tab-close" data-close-tab="${t.index}" title="Fechar aba (Ctrl+W)">✕</button>` : '')
+      + `</div>`;
+  }).join('');
+  const el = $('#tabs');
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; updateDots(); }
+  const containers = p ? p.accounts.map(a => `<button data-new-in="${esc(a.id)}" style="--c:${containerColor(p, a.id)}"><i></i>${esc(a.name)}</button>`).join('') : '';
+  if ($('#container-menu').dataset.html !== containers) { $('#container-menu').dataset.html = containers; $('#container-menu').innerHTML = `<small>Abrir no container</small>${containers}`; }
+}
+
+// Pontinho de estado de cada aba (ativa, carregando, congelada, alerta).
+function updateDots() {
+  for (const el of document.querySelectorAll('[data-dot]')) {
+    const k = el.dataset.dot, st = pool.state(k);
+    el.className = `tab-dot ${health.has(k) ? 'alert' : ['live', 'background'].includes(st) ? 'on' : st === 'loading' || st === 'queued' ? 'loading' : ''}`;
+    el.title = health.has(k) ? healthText(health.get(k)) : statusText[st] || '';
+  }
+}
+
+// Seletor de espaços (perfis) no rodapé, como os workspaces do Zen.
+function renderSpaces() {
+  const order = [...config.categories.map(c => c.id), null];
+  const list = order.flatMap(cid => config.profiles.filter(p => (p.category || null) === cid));
+  const html = list.map((p, i) => `<button class="space ${p.id === config.selected && config.view !== 'overview' ? 'selected' : ''} ${p.running ? 'running' : ''}" data-space="${esc(p.id)}" title="${esc(p.name)}${i < 9 ? ` (Alt+${i + 1})` : ''}">${siteIcon(p.url, p.name)}</button>`).join('');
+  if ($('#space-list').dataset.html !== html) { $('#space-list').dataset.html = html; $('#space-list').innerHTML = html; }
+}
+const spacesInOrder = () => [...config.categories.map(c => c.id), null].flatMap(cid => config.profiles.filter(p => (p.category || null) === cid));
+
+// Os hosts só são recriados quando a estrutura muda; as telas nunca são recriadas por isso.
 function renderScreens(p) {
-  const accounts = p ? (config.layout === 'grid' ? p.accounts : [p.accounts[config.focused] || p.accounts[0]]) : [];
-  const live = visibleAccounts(p, config);
-  const key = JSON.stringify([p?.id, p?.url, p?.running, config.visualsHidden, accounts.map(a => [a.id, a.name])]);
+  const all = tabsOf(p);
+  const tabs = p ? (config.layout === 'grid' ? all : [all[config.focused] || all[0]]) : [];
+  const live = new Set(visibleTabs(p, config).map(t => t.key));
+  const key = JSON.stringify([p?.id, p?.running, config.visualsHidden, config.layout, tabs.map(t => [t.key, t.url, t.account.name, native ? '' : t.url])]);
   if (key === lastScreensKey) return;
   lastScreensKey = key;
   io.disconnect(); inView.clear();
-  const host = p ? esc(new URL(p.url).hostname) : '';
-  $('#screens').className = `screens count-${accounts.length}`;
-  $('#screens').innerHTML = accounts.map(a => {
-    const i = p.accounts.indexOf(a), k = esc(frameKey(p, a)), on = live.includes(a);
-    const actions = p.running && native ? `<button data-action="back" data-key="${k}" title="Voltar">←</button><button data-action="forward" data-key="${k}" title="Avançar">→</button><button data-action="reload" data-key="${k}" title="Recarregar">↻</button><button data-action="home" data-key="${k}" data-url="${esc(p.url)}" title="Voltar à URL do jogo">⌂</button>` : p.running ? `<button data-action="reload" data-key="${k}" title="Recarregar na URL do jogo">↻</button><button data-action="window" data-key="${k}" title="Abrir numa janela própria (para sites que bloqueiam incorporação)">↗</button><button data-action="fullscreen" data-key="${k}" title="Tela cheia">⤢</button>` : '';
-    return `<article class="screen"><div class="screen-header"><div><i class="${p.running ? 'online' : ''}"></i><strong>${esc(a.name)}</strong><span>${host}</span></div><div class="screen-actions">${actions}${config.layout === 'grid' && p.accounts.length > 1 ? `<button data-focus="${i}" title="Ver individualmente">⛶</button>` : ''}</div></div>`
-      + `<div class="screen-content ${on ? 'webview-host' : ''}" data-key="${k}" data-url="${esc(p.url)}"><div class="screen-placeholder"><div class="screen-number">0${i + 1}</div>`
-      + `<h3>${p.running ? (config.visualsHidden ? 'Tela oculta' : '<span data-status="' + k + '"></span>') : 'Tela pronta'}</h3>`
-      + `<p>${p.running ? (config.visualsHidden ? 'Clique em Mostrar telas para voltar.' : (native ? 'A tela do jogo aparece aqui assim que carregar.' : hasExt() ? 'Se a tela ficar em branco, use ↗ para abrir numa janela.' : 'Se o site "recusar a conexão", instale a extensão Liberar telas (Preferências) ou use ↗.')) : 'Inicie o perfil para abrir o jogo.'}</p></div></div></article>`;
+  const n = tabs.length;
+  $('#screens').className = `screens count-${n}${n >= 10 ? ' cols-4' : n >= 5 ? ' cols-3' : ''}`;
+  $('#screens').innerHTML = tabs.map(t => {
+    const k = esc(t.key), on = live.has(t.key), color = containerColor(p, t.account.id);
+    if (!t.url) return newTabPage(p, t, color);
+    const home = t.kind === 'main' ? p.url : t.url;
+    const actions = p.running && native ? `<button data-action="back" data-key="${k}" title="Voltar">←</button><button data-action="forward" data-key="${k}" title="Avançar">→</button><button data-action="reload" data-key="${k}" title="Recarregar">↻</button>${t.kind === 'main' ? `<button data-action="home" data-key="${k}" data-url="${esc(home)}" title="Voltar à URL do jogo">⌂</button>` : ''}` : p.running ? `<button data-action="reload" data-key="${k}" title="Recarregar">↻</button><button data-action="window" data-key="${k}" data-url="${esc(t.url)}" title="Abrir numa janela própria (para sites que bloqueiam incorporação)">↗</button><button data-action="fullscreen" data-key="${k}" title="Tela cheia">⤢</button>` : '';
+    const close = t.kind === 'extra' ? `<button data-close-tab="${t.index}" title="Fechar aba">✕</button>` : '';
+    return `<article class="screen" style="--c:${color}"><div class="screen-header"><div><i class="${p.running ? 'online' : ''}"></i><strong data-title-key="${k}">${esc(titleOf(t))}</strong>${t.kind === 'main' ? `<span data-sub-key="${k}">${esc(subtitleOf(t))}</span>` : `<span class="container-tag">${esc(t.account.name)}</span>`}</div><div class="screen-actions">${actions}${config.layout === 'grid' && n > 1 ? `<button data-focus="${t.index}" title="Ver individualmente">⛶</button>` : ''}${close}</div></div>`
+      + `<div class="screen-content ${on ? 'webview-host' : ''}" data-key="${k}" data-url="${esc(t.url)}"><div class="screen-placeholder"><div class="screen-number">${String(t.index + 1).padStart(2, '0')}</div>`
+      + `<h3>${p.running ? (config.visualsHidden ? 'Tela oculta' : '<span data-status="' + k + '"></span>') : 'Aba pronta'}</h3>`
+      + `<p>${p.running ? (config.visualsHidden ? 'Clique em Mostrar telas para voltar.' : (native ? 'A página aparece aqui assim que carregar.' : hasExt() ? 'Se a tela ficar em branco, use ↗ para abrir numa janela.' : 'Se o site "recusar a conexão", instale a extensão Liberar telas (Preferências) ou use ↗.')) : 'Inicie o espaço (▶ na barra lateral) para abrir.'}</p></div></div></article>`;
   }).join('');
+}
+
+// Página de "nova aba": ainda sem site, então nada é carregado.
+function newTabPage(p, t, color) {
+  return `<article class="screen new-tab-page" style="--c:${color}"><div class="screen-header"><div><i></i><strong>Nova aba</strong><span class="container-tag">${esc(t.account.name)}</span></div><div class="screen-actions"><button data-close-tab="${t.index}" title="Fechar aba">✕</button></div></div>`
+    + `<div class="screen-content"><form class="ntp" data-ntp="${t.index}"><div class="ntp-brand">BG</div><input name="q" placeholder="Pesquisar ou digitar endereço" autocomplete="off" spellcheck="false"><small>Container <b style="color:${color}">${esc(t.account.name)}</b>: login separado das outras contas deste espaço.</small></form></div></article>`;
 }
 
 function renderOverview() {
   const tiles = overviewTiles(config);
-  const key = JSON.stringify(['overview', config.visualsHidden, tiles.map(t => [t.profile.id, t.profile.url, t.account.id, t.account.name, t.profile.name])]);
+  const key = JSON.stringify(['overview', config.visualsHidden, tiles.map(t => [t.tab.key, t.profile.url, t.tab.url, t.account.name, t.profile.name])]);
   if (key === lastScreensKey) return;
   lastScreensKey = key;
   io.disconnect(); inView.clear();
@@ -200,14 +307,14 @@ function renderOverview() {
   el.className = `screens overview count-${Math.min(tiles.length, 4)}`;
   if (!tiles.length) {
     el.className = 'screens overview count-1';
-    el.innerHTML = `<div class="overview-empty"><div class="orb small">▦</div><h3>Nenhum perfil iniciado</h3><p>Inicie perfis para ver todas as telas aqui, lado a lado.</p>${config.profiles.length ? '<button class="primary" data-start-all>▶ Iniciar todos</button>' : ''}</div>`;
+    el.innerHTML = `<div class="overview-empty"><div class="orb small">▦</div><h3>Nenhum espaço iniciado</h3><p>Inicie espaços para ver todas as telas aqui, lado a lado.</p>${config.profiles.length ? '<button class="primary" data-start-all>▶ Iniciar todos</button>' : ''}</div>`;
     return;
   }
   const live = config.visualsHidden ? '0' : '1';
-  el.innerHTML = tiles.map(({ profile: p, account: a, index: i }) => {
-    const k = esc(frameKey(p, a));
-    return `<article class="screen"><div class="screen-header"><div><span class="profile-symbol mini">${favicon(p)}</span><strong>${esc(p.name)}</strong><span>${esc(a.name)}</span></div><div class="screen-actions"><button data-action="reload" data-key="${k}" title="Recarregar">↻</button><button data-action="window" data-key="${k}" data-url="${esc(p.url)}" title="Abrir numa janela própria">↗</button><button data-action="fullscreen" data-key="${k}" title="Tela cheia">⤢</button><button data-open-profile="${esc(p.id)}" data-index="${i}" title="Abrir no perfil">⛶</button></div></div>`
-      + `<div class="screen-content" data-key="${k}" data-url="${esc(p.url)}" data-live="${live}"><div class="screen-placeholder"><div class="screen-number">0${i + 1}</div><h3>${live === '1' ? `<span data-status="${k}"></span>` : 'Tela oculta'}</h3></div></div></article>`;
+  el.innerHTML = tiles.map(({ profile: p, account: a, index: i, tab: t }) => {
+    const k = esc(t.key);
+    return `<article class="screen" style="--c:${containerColor(p, a.id)}"><div class="screen-header"><div><span class="profile-symbol mini">${favicon(p)}</span><strong>${esc(p.name)}</strong><span data-title-key="${k}">${esc(t.kind === 'main' ? a.name : titleOf(t))}</span></div><div class="screen-actions"><button data-action="reload" data-key="${k}" title="Recarregar">↻</button><button data-action="window" data-key="${k}" data-url="${esc(t.url)}" title="Abrir numa janela própria">↗</button><button data-action="fullscreen" data-key="${k}" title="Tela cheia">⤢</button><button data-open-profile="${esc(p.id)}" data-index="${i}" title="Abrir no espaço">⛶</button></div></div>`
+      + `<div class="screen-content" data-key="${k}" data-url="${esc(t.url)}" data-live="${live}"><div class="screen-placeholder"><div class="screen-number">${String(i + 1).padStart(2, '0')}</div><h3>${live === '1' ? `<span data-status="${k}"></span>` : 'Tela oculta'}</h3></div></div></article>`;
   }).join('');
   el.querySelectorAll('.screen-content').forEach(c => io.observe(c));
 }
@@ -255,14 +362,102 @@ $('#profiles').addEventListener('drop', e => {
   if (config.profiles.some(p => p.id === id)) change(() => moveProfile(config, id, g.dataset.category || null));
 });
 
-$('#account-tabs').addEventListener('click', e => {
-  const b = e.target.closest('[data-index]'); if (b) change(() => { config.focused = Number(b.dataset.index); config.layout = 'single'; });
+// ---------- Abas, endereço, espaços ----------
+function selectTab(index) {
+  const p = current(); if (!p) return;
+  const tabs = tabsOf(p); if (!tabs.length) return;
+  const i = ((index % tabs.length) + tabs.length) % tabs.length;
+  if (config.layout === 'grid' && config.view !== 'overview') {
+    // No mosaico, clicar numa aba só a torna a ativa (som e FPS cheio).
+    config.focused = i; pool.setActive?.(tabs[i].key); markActive(); updateChrome(); persist(); return;
+  }
+  change(() => { config.view = 'profile'; config.layout = 'single'; config.focused = i; });
+}
+function openTab(p, accountId, url = '') {
+  if (!p) { toast('Crie um espaço primeiro (＋ no rodapé da barra lateral).', true); return; }
+  if ((p.tabs || []).length >= MAX_TABS) { toast(`Limite de ${MAX_TABS} abas extras por espaço.`, true); return; }
+  const account = p.accounts.find(a => a.id === accountId) || p.accounts[0];
+  change(() => {
+    p.tabs = p.tabs || [];
+    p.tabs.push({ id: uid(), account: account.id, url, title: '' });
+    if (url) p.running = true;
+    config.view = 'profile'; config.selected = p.id; config.layout = 'single'; config.focused = tabsOf(p).length - 1;
+  });
+  if (!url) requestAnimationFrame(() => document.querySelector('.ntp input')?.focus());
+}
+function closeTab(p, index) {
+  const t = tabsOf(p)[index];
+  if (!t) return;
+  if (t.kind !== 'extra') { toast('A aba principal de cada conta não fecha. Use ■ para parar o espaço.'); return; }
+  closedTabs.push({ profile: p.id, tab: structuredClone(t.tab) });
+  if (closedTabs.length > 20) closedTabs.shift();
+  change(() => {
+    p.tabs = p.tabs.filter(x => x.id !== t.tab.id);
+    if (config.focused >= index && config.focused > 0) config.focused--;
+  });
+}
+function reopenTab() {
+  const last = closedTabs.pop(); if (!last) return;
+  const p = config.profiles.find(x => x.id === last.profile); if (!p) return;
+  openTab(p, last.tab.account, last.tab.url);
+}
+function navigateTab(t, url) {
+  if (!t || !url) return;
+  const f = findTab(t.key); if (!f) return;
+  const { profile: p } = f;
+  liveUrl.set(t.key, url);
+  if (t.kind === 'extra' && (!t.url || !p.running)) { change(() => { t.tab.url = url; p.running = true; }); return; }
+  if (t.kind === 'extra') t.tab.url = url;
+  if (!p.running) { change(() => { p.running = true; }); return; }
+  if (native) pool.action(t.key, 'navigate', url).catch(e => toast(String(e), true));
+  else pool.navigate?.(t.key, url);
+  persist(); updateChrome();
+}
+$('#urlbar').addEventListener('submit', e => {
+  e.preventDefault();
+  const url = toUrl($('#url').value);
+  if (!url) { toast('Endereço inválido.', true); return; }
+  const t = currentTab();
+  if (!t) { openTab(current(), null, url); return; }
+  navigateTab(t, url); $('#url').blur();
 });
+$('#url').addEventListener('focus', () => $('#url').select());
+$('#url').addEventListener('keydown', e => { if (e.key === 'Escape') { $('#url').blur(); updateChrome(); } });
+$('#tabs').addEventListener('click', e => {
+  const c = e.target.closest('[data-close-tab]');
+  if (c) { e.stopPropagation(); closeTab(current(), Number(c.dataset.closeTab)); return; }
+  const t = e.target.closest('[data-tab]'); if (t) selectTab(Number(t.dataset.tab));
+});
+$('#tabs').addEventListener('auxclick', e => { const t = e.target.closest('[data-tab]'); if (e.button === 1 && t) closeTab(current(), Number(t.dataset.tab)); });
+$('#new-tab').addEventListener('click', e => {
+  const p = current(); if (!p) return;
+  if (p.accounts.length === 1) return openTab(p, p.accounts[0].id);
+  $('#container-menu').classList.toggle('hidden');
+});
+$('#container-menu').addEventListener('click', e => {
+  const b = e.target.closest('[data-new-in]'); if (!b) return;
+  $('#container-menu').classList.add('hidden'); openTab(current(), b.dataset.newIn);
+});
+document.addEventListener('click', e => { if (!e.target.closest('#new-tab,#container-menu')) $('#container-menu').classList.add('hidden'); });
+$('#space-list').addEventListener('click', e => {
+  const b = e.target.closest('[data-space]');
+  if (b) change(() => { config.selected = b.dataset.space; config.focused = 0; config.view = 'profile'; config.panel = 'tabs'; });
+});
+$('#overview-mini').onclick = () => change(() => { config.view = 'overview'; });
+$('#spaces-toggle').onclick = () => change(() => { config.panel = config.panel === 'spaces' ? 'tabs' : 'spaces'; });
+$('#new-space').onclick = () => edit();
+$('#compact').onclick = () => change(() => { config.compact = !config.compact; });
+$('#nav-back').onclick = () => { const t = currentTab(); if (t) pool.action?.(t.key, 'back')?.catch(() => {}); };
+$('#nav-forward').onclick = () => { const t = currentTab(); if (t) pool.action?.(t.key, 'forward')?.catch(() => {}); };
+$('#nav-reload').onclick = () => { const t = currentTab(); if (t) pool.reload(t.key); };
 
 $('#screens').addEventListener('click', async e => {
   const o = e.target.closest('[data-open-profile]');
   if (o) return change(() => { config.view = 'profile'; config.selected = o.dataset.openProfile; config.layout = 'single'; config.focused = Number(o.dataset.index); });
   if (e.target.closest('[data-start-all]')) return change(() => config.profiles.forEach(p => p.running = true));
+  const ct = e.target.closest('[data-close-tab]');
+  if (ct) return closeTab(current(), Number(ct.dataset.closeTab));
+  if (e.target.closest('.ntp')) return;
   const f = e.target.closest('[data-focus]');
   if (f) return change(() => { config.layout = 'single'; config.focused = Number(f.dataset.focus); });
   const b = e.target.closest('[data-action]');
@@ -283,13 +478,46 @@ $('#screens').addEventListener('click', async e => {
   }
 });
 
+$('#screens').addEventListener('submit', e => {
+  const form = e.target.closest('[data-ntp]'); if (!form) return;
+  e.preventDefault();
+  const url = toUrl(form.elements.q.value);
+  if (!url) { toast('Endereço inválido.', true); return; }
+  navigateTab(tabsOf(current())[Number(form.dataset.ntp)], url);
+});
+
+// Atalhos de navegador. Também chegam de dentro das telas (o app recebe a tecla antes da página).
+function shortcut(combo) {
+  if (document.querySelector('dialog[open]')) return false;
+  const p = current(), tabs = tabsOf(p);
+  const digit = /^(ctrl|alt)\+([1-9])$/.exec(combo);
+  switch (combo) {
+    case 'ctrl+t': openTab(p, currentTab()?.account.id); return true;
+    case 'ctrl+w': { const t = currentTab(); if (t && p) closeTab(p, t.index); return true; }
+    case 'ctrl+shift+t': reopenTab(); return true;
+    case 'ctrl+l':
+      if (native) tauri.core.invoke('focus_ui').catch(() => {});
+      setTimeout(() => { $('#url').focus(); $('#url').select(); }, 30); return true;
+    case 'ctrl+tab': case 'ctrl+shift+tab':
+      if (tabs.length) selectTab((currentTab()?.index ?? 0) + (combo === 'ctrl+tab' ? 1 : -1)); return true;
+    case 'ctrl+alt+c': change(() => { config.compact = !config.compact; }); return true;
+    case 'alt+o': change(() => { config.view = 'overview'; }); return true;
+    case 'alt+g': change(() => { config.view = 'profile'; config.layout = 'grid'; }); return true;
+  }
+  if (digit && digit[1] === 'ctrl') { const n = Number(digit[2]) - 1; if (n < tabs.length) selectTab(n); return true; }
+  if (digit && digit[1] === 'alt') {
+    const sp = spacesInOrder()[Number(digit[2]) - 1];
+    if (sp) change(() => { config.selected = sp.id; config.focused = 0; config.view = 'profile'; });
+    return true;
+  }
+  return false;
+}
 addEventListener('keydown', e => {
-  if (!e.altKey || e.ctrlKey || e.metaKey || document.querySelector('dialog[open]')) return;
-  const n = Number(e.key);
-  const p = current();
-  if (p && config.view !== 'overview' && n >= 1 && n <= p.accounts.length) { e.preventDefault(); change(() => { config.layout = 'single'; config.focused = n - 1; }); }
-  if (e.key.toLowerCase() === 'o') { e.preventDefault(); change(() => { config.view = 'overview'; }); }
-  if (e.key.toLowerCase() === 'g') { e.preventDefault(); change(() => { config.layout = 'grid'; }); }
+  if (e.metaKey) return;
+  const k = e.key === 'Tab' ? 'tab' : e.key.length === 1 ? e.key.toLowerCase() : '';
+  if (!k || !(e.ctrlKey || e.altKey)) return;
+  const combo = `${e.ctrlKey ? 'ctrl+' : ''}${e.altKey ? 'alt+' : ''}${e.shiftKey ? 'shift+' : ''}${k}`;
+  if (shortcut(combo)) e.preventDefault();
 });
 
 // ---------- Diálogos ----------
@@ -313,22 +541,26 @@ function edit(p) {
   form.elements.name.value = p?.name || ''; form.elements.url.value = p?.url || '';
   $('#profile-category').innerHTML = '<option value="">Sem categoria</option>' + config.categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   $('#profile-category').value = p?.category || '';
-  $('#dialog-title').textContent = p ? 'Editar perfil de jogo' : 'Novo perfil de jogo';
+  $('#dialog-title').textContent = p ? 'Editar espaço' : 'Novo espaço';
   $('#delete-profile').classList.toggle('hidden', !p);
   accountFields(); openDialog($('#profile-dialog'));
 }
 $('#new-profile').onclick = $('#empty-create').onclick = () => edit();
 $('#edit-profile').onclick = () => edit(current());
-$('#add-account').onclick = () => { if (draftAccounts.length < MAX_ACCOUNTS) { draftAccounts.push({ id: uid(), name: `Tela ${draftAccounts.length + 1}` }); accountFields(); } };
+$('#add-account').onclick = () => { if (draftAccounts.length < MAX_ACCOUNTS) { draftAccounts.push({ id: uid(), name: `Conta ${draftAccounts.length + 1}` }); accountFields(); } };
 $('#profile-form').onsubmit = e => {
   e.preventDefault();
   const form = e.currentTarget, name = form.elements.name.value.trim(), url = form.elements.url.value.trim();
   if (!name || !validUrl(url) || draftAccounts.some(a => !a.name.trim())) { toast('Preencha os nomes e uma URL HTTP(S) válida, sem credenciais.', true); return; }
   if (location.protocol === 'https:' && url.startsWith('http:')) toast('Aviso: sites http:// não abrem dentro de uma página https://. Use ↗ para abrir numa janela.', true);
   const old = config.profiles.find(p => p.id === editing);
-  const p = { id: editing || uid(), name, url, category: $('#profile-category').value || null, accounts: draftAccounts.map(a => ({ ...a, name: a.name.trim() })), running: old?.running || false };
+  const accounts = draftAccounts.map(a => ({ ...a, name: a.name.trim() }));
+  const p = { id: editing || uid(), name, url, category: $('#profile-category').value || null, accounts, running: old?.running || false,
+    tabs: (old?.tabs || []).map(t => accounts.some(a => a.id === t.account) ? t : { ...t, account: accounts[0].id }) };
+  // A URL do jogo mudou: leva as abas principais (já abertas) para a nova URL.
+  if (old && old.url !== url && old.running) for (const a of accounts) if (old.accounts.some(o => o.id === a.id)) { const k = `${p.id}:${a.id}`; native ? pool.action(k, 'navigate', url).catch(() => {}) : pool.navigate?.(k, url); }
   change(() => { if (old) config.profiles[config.profiles.indexOf(old)] = p; else config.profiles.push(p); config.selected = p.id; config.focused = 0; config.view = 'profile'; });
-  closeDialog($('#profile-dialog')); toast('Perfil salvo.');
+  closeDialog($('#profile-dialog')); toast('Espaço salvo.');
 };
 
 function confirmDelete(title, message) {
@@ -450,8 +682,8 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.7.0 desktop';
-  $('#accounts-hint').textContent = 'Cada tela tem login próprio (perfil isolado do WebView2), mas todas dividem o mesmo processo do navegador, o que economiza memória.';
+  $('#app-version').textContent = 'v0.8.0 desktop';
+  $('#accounts-hint').textContent = 'Cada container tem login próprio (perfil isolado do WebView2): abas no mesmo container dividem o login; containers diferentes, não. Todos dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');
     if (saved) { config = normalizeConfig(saved); if (!config.restore) config.profiles.forEach(p => p.running = false); }
@@ -463,7 +695,7 @@ if (native) {
   // "Silenciar tudo" na bandeja: reaplica o som de todas as telas.
   tauri.event.listen('resync', ({ payload }) => { pool.force?.(); toast(payload ? 'Todas as telas silenciadas.' : 'Som reativado na tela ativa.'); });
   // Vigia: avisos novos viram um aviso na tela; o celular também mostra.
-  const nameOf = key => { for (const p of config.profiles) for (const a of p.accounts) if (frameKey(p, a) === key) return `${a.name} (${p.name})`; return 'Uma tela'; };
+  const nameOf = key => { const f = findTab(key); return f ? `${titleOf(f.tab)} (${f.profile.name})` : 'Uma tela'; };
   const onHealth = list => {
     const next = new Map(list.map(h => [h.key, h]));
     for (const [k, h] of next) {
@@ -480,6 +712,33 @@ if (native) {
     const gb = v => (v / 1024).toFixed(1).replace('.', ',') + ' GB';
     toast(r.left ? `RAM em ${gb(r.ramMb)} (limite ${gb(r.limitMb)}): recarregando as telas uma por vez, faltam ${r.left}.` : `Reciclagem concluída: RAM em ${gb(r.ramMb)}.`);
   });
+  // Navegador: endereço e título de cada aba, links "nova aba", foco e atalhos vindos das telas.
+  let chromeRaf = 0;
+  const chrome = () => { if (!chromeRaf) chromeRaf = requestAnimationFrame(() => { chromeRaf = 0; updateChrome(); }); };
+  tauri.event.listen('frame-url', ({ payload: { key, url } }) => {
+    if (!url || url === 'about:blank') return;
+    liveUrl.set(key, url);
+    const f = findTab(key);
+    if (f?.tab.kind === 'extra' && validUrl(url) && f.tab.tab.url !== url) { f.tab.tab.url = url; persist(); }
+    chrome();
+  });
+  tauri.event.listen('frame-title', ({ payload: { key, title } }) => {
+    liveTitle.set(key, title);
+    const f = findTab(key);
+    if (f?.tab.kind === 'extra' && f.tab.tab.title !== title) { f.tab.tab.title = title; persist(); }
+    chrome();
+  });
+  tauri.event.listen('open-tab', ({ payload: { key, url } }) => {
+    const f = findTab(key); if (f && url) openTab(f.profile, f.tab.account.id, url);
+  });
+  tauri.event.listen('frame-focus', ({ payload: key }) => {
+    if (pool.active === key) return;
+    pool.setActive(key); markActive();
+    const f = findTab(key);
+    if (f && config.view !== 'overview' && f.profile.id === config.selected) config.focused = f.tab.index;
+    chrome();
+  });
+  tauri.event.listen('shortcut', ({ payload: { combo } }) => shortcut(combo));
   // Celular: "Tornar ativa".
   tauri.event.listen('remote-active', ({ payload }) => { pool.setActive(payload); markActive(); updateBadges(); });
   const usage = async () => {

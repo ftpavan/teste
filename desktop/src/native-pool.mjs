@@ -36,7 +36,8 @@ export function createNativePool({ invoke, listen, clipTo, onStatus = () => {}, 
     let newLoads = Math.max(0, MAX_LOADING - loading.size);
     const list = [];
     for (const [key, url] of resident) {
-      const account = key.slice(key.indexOf(':') + 1);
+      // Chave: perfil:conta (aba principal) ou perfil:conta~aba (aba extra, mesmo container).
+      const account = key.slice(key.indexOf(':') + 1).split('~')[0];
       const loaded = status.has(key) && status.get(key) !== 'unloaded';
       const rect = shown.get(key);
       if (rect) {

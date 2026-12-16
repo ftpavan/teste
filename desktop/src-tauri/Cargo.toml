@@ -1,6 +1,6 @@
 [package]
 name = "browser-gaming-suite"
-version = "0.7.0"
+version = "0.8.0"
 description = "Browser Gaming Suite"
 edition = "2021"
 publish = false
@@ -24,7 +24,7 @@ base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [profile.release]
 codegen-units = 1

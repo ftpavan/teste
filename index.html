@@ -16,35 +16,47 @@
 </head>
 <body>
 <aside class="sidebar">
-  <div class="brand"><div class="brand-icon">BG</div><div>BROWSER GAMING<span>SUITE / WEB</span></div></div>
-  <div class="section-label">WORKSPACE <span id="profile-count">00</span></div>
-  <div class="sidebar-actions"><button id="new-profile" class="new-profile">＋ Perfil</button><button id="new-category" class="new-profile">＋ Categoria</button></div>
-  <button id="overview" class="overview-button"><span class="overview-icon">▦</span><span class="profile-text"><span class="profile-name">Todas as telas</span><small class="profile-usage" id="overview-count">Nenhum perfil iniciado</small></span></button>
-  <nav id="profiles" aria-label="Perfis de jogos"></nav>
+  <div class="side-top">
+    <div class="brand"><div class="brand-icon">BG</div><div>BROWSER GAMING<span>SUITE / WEB</span></div></div>
+    <button id="compact" class="icon-button" title="Modo compacto (Ctrl+Alt+C)">◧</button>
+  </div>
+  <div class="nav-row native-flex"><button id="nav-back" title="Voltar (Alt+←)">←</button><button id="nav-forward" title="Avançar (Alt+→)">→</button><button id="nav-reload" title="Recarregar (F5)">↻</button></div>
+  <form id="urlbar" class="urlbar" autocomplete="off"><span class="url-icon">⌕</span><input id="url" placeholder="Pesquisar ou digitar endereço" spellcheck="false" aria-label="Endereço"></form>
+  <div class="space-head"><span class="space-icon profile-symbol" id="space-icon">BG</span><div class="space-title"><strong id="profile-title">Browser Gaming Suite</strong><small id="profile-sub" class="subtitle"></small></div><button id="run" class="mini-button hidden" title="Iniciar espaço">▶</button><button id="edit-profile" class="mini-button hidden" title="Editar espaço e containers">⋯</button></div>
+  <div id="tabs-panel" class="tabs-panel">
+    <nav id="tabs" class="tab-list" aria-label="Abas"></nav>
+    <button id="new-tab" class="new-tab hidden" title="Nova aba (Ctrl+T)">＋ Nova aba</button>
+    <div id="container-menu" class="container-menu hidden"></div>
+  </div>
+  <div id="spaces-panel" class="spaces-panel hidden">
+    <div class="section-label">ESPAÇOS <span id="profile-count">00</span></div>
+    <div class="sidebar-actions"><button id="new-profile" class="new-profile">＋ Espaço</button><button id="new-category" class="new-profile">＋ Categoria</button></div>
+    <button id="overview" class="overview-button"><span class="overview-icon">▦</span><span class="profile-text"><span class="profile-name">Todas as telas</span><small class="profile-usage" id="overview-count">Nenhum espaço iniciado</small></span></button>
+    <nav id="profiles" aria-label="Espaços"></nav>
+  </div>
   <div class="sidebar-bottom">
+    <div class="space-switch"><div id="space-list" class="space-list"></div><button id="overview-mini" class="space tool" title="Todas as telas (Alt+O)">▦</button><button id="spaces-toggle" class="space tool" title="Gerenciar espaços e categorias">☰</button><button id="new-space" class="space tool" title="Novo espaço">＋</button></div>
     <div class="engine" id="engine" title="Telas carregadas na memória agora"><i></i> <span id="resident-count">0 telas carregadas</span></div>
     <div id="ext-status" class="ext-status"></div>
-    <button id="settings" class="text-button">⚙ Preferências de sessão</button>
-    <p>Browser Gaming Suite <span id="app-version">v0.6.0 web</span></p>
+    <button id="settings" class="text-button">⚙ Preferências</button>
+    <p>Browser Gaming Suite <span id="app-version">v0.8.0 web</span></p>
   </div>
 </aside>
 <main>
-  <section class="workspace-heading"><div class="title-wrap"><h1 id="profile-title">Browser Gaming Suite</h1><span id="profile-sub" class="subtitle"></span></div><button id="edit-profile" class="outline hidden">Editar perfil</button></section>
   <section class="controls">
-    <div class="segmented"><button id="grid" class="active">▦ Mosaico</button><button id="single">▣ Individual</button><button id="visuals" aria-pressed="false">◌ Sem visuais</button></div>
-    <div class="controls-right"><label for="mode">Recursos</label><select id="mode"><option value="performance">⚡ Desempenho</option><option value="balanced" selected>◉ Equilibrado</option><option value="eco">♧ Economia</option></select><button id="run" class="primary hidden">▶ Iniciar perfil</button><button id="run-all" class="primary hidden">▶ Iniciar todos</button></div>
+    <div class="segmented"><button id="grid" class="active" title="Mosaico: todas as abas do espaço lado a lado (Alt+G)">▦ Mosaico</button><button id="single" title="Individual: só a aba selecionada">▣ Individual</button><button id="visuals" aria-pressed="false">◌ Sem visuais</button></div>
+    <div class="controls-right"><label for="mode">Recursos</label><select id="mode"><option value="performance">⚡ Desempenho</option><option value="balanced" selected>◉ Equilibrado</option><option value="eco">♧ Economia</option></select><button id="run-all" class="primary hidden">▶ Iniciar todos</button></div>
   </section>
-  <div id="account-tabs" class="account-tabs"></div>
   <section id="screens" class="screens"></section>
-  <section id="empty" class="empty"><div class="orb">▦</div><span class="eyebrow">PRONTO PARA JOGAR</span><h2>Um workspace para cada jogo.</h2><p>Perfis, categorias e até 4 telas lado a lado, direto no navegador.</p><button id="empty-create" class="primary">＋ Criar primeiro perfil</button></section>
+  <section id="empty" class="empty"><div class="orb">▦</div><span class="eyebrow">PRONTO PARA JOGAR</span><h2>Um espaço para cada jogo.</h2><p>Cada espaço tem abas e containers: cada conta com seu login separado, lado a lado.</p><button id="empty-create" class="primary">＋ Criar primeiro espaço</button></section>
 </main>
 <div id="frame-layer" class="frame-layer" aria-live="off"></div>
 
-<dialog id="profile-dialog"><form id="profile-form"><div class="dialog-heading"><div><span class="eyebrow">CONFIGURAR WORKSPACE</span><h2 id="dialog-title">Novo perfil de jogo</h2></div><button type="button" data-close class="icon-button" aria-label="Fechar">✕</button></div>
+<dialog id="profile-dialog"><form id="profile-form"><div class="dialog-heading"><div><span class="eyebrow">CONFIGURAR ESPAÇO</span><h2 id="dialog-title">Novo espaço</h2></div><button type="button" data-close class="icon-button" aria-label="Fechar">✕</button></div>
   <label>Nome do jogo<input name="name" required maxlength="120" placeholder="Ex.: Meu jogo online"></label>
   <label>Categoria<select id="profile-category"><option value="">Sem categoria</option></select></label>
-  <label>URL do jogo<input name="url" type="url" required placeholder="https://jogo.exemplo.com"><small>Alguns sites bloqueiam ser abertos dentro de outra página. Nesse caso use ↗ para abrir a tela numa janela própria.</small></label>
-  <div class="account-heading"><label>Telas</label><button type="button" id="add-account" class="text-button">＋ Adicionar tela</button></div>
+  <label>URL inicial (o jogo)<input name="url" type="url" required placeholder="https://jogo.exemplo.com"><small>Alguns sites bloqueiam ser abertos dentro de outra página. Nesse caso use ↗ para abrir a tela numa janela própria.</small></label>
+  <div class="account-heading"><label>Containers (contas com login separado)</label><button type="button" id="add-account" class="text-button">＋ Adicionar container</button></div>
   <div id="account-fields"></div>
   <p class="hint" id="accounts-hint">No navegador, todas as telas do mesmo site compartilham o mesmo login (cookies). Para contas diferentes ao mesmo tempo, use o modo de múltiplas sessões do jogo, se houver, ou abra cada conta num perfil diferente do navegador.</p>
   <div class="dialog-actions"><button type="button" id="delete-profile" class="danger hidden">Excluir perfil</button><button type="button" data-close class="outline">Cancelar</button><button type="submit" class="primary">Salvar perfil</button></div>

@@ -1,5 +1,8 @@
 // Estado puro do aplicativo (sem DOM). Formato compatível com a versão desktop (version 1).
-export const MAX_ACCOUNTS = 4;
+export const MAX_ACCOUNTS = 8;
+export const MAX_TABS = 24; // abas extras por espaço
+// Cores dos containers (uma por conta, na ordem), como os containers do Firefox/Zen.
+export const CONTAINER_COLORS = ['#6bb7f5', '#f5a66b', '#c88bff', '#6bf5a3', '#f56b8f', '#f5e46b', '#6bf5ec', '#b0b8c4'];
 
 export const modes = {
   performance: 'Desempenho: todas as telas iniciadas ficam carregadas e ativas em segundo plano. Usa mais memória.',
@@ -8,7 +11,7 @@ export const modes = {
 };
 
 export function initialConfig() {
-  return { version: 1, profiles: [], categories: [], selected: null, mode: 'balanced', layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile', inactiveFps: 30, inactiveQuality: 75, adBlock: true, watch: true, freezeMinutes: 10, autoReload: false, keepTwitch: true, ramLimitGb: 8 };
+  return { version: 1, profiles: [], categories: [], selected: null, mode: 'balanced', layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile', inactiveFps: 30, inactiveQuality: 75, adBlock: true, watch: true, freezeMinutes: 10, autoReload: false, keepTwitch: true, ramLimitGb: 8, compact: false, panel: 'tabs' };
 }
 
 export function normalizeConfig(raw) {
@@ -22,8 +25,13 @@ export function normalizeConfig(raw) {
     category: catIds.has(p.category) ? p.category : null,
     running: !!p.running,
     accounts: (Array.isArray(p.accounts) && p.accounts.length ? p.accounts : [{ id: uid(), name: 'Conta principal' }])
-      .slice(0, MAX_ACCOUNTS).map(a => ({ id: String(a.id || uid()), name: String(a.name || 'Conta') }))
+      .slice(0, MAX_ACCOUNTS).map(a => ({ id: String(a.id || uid()), name: String(a.name || 'Conta') })),
+    tabs: Array.isArray(p.tabs) ? p.tabs.filter(t => t && t.id).slice(0, MAX_TABS).map(t => ({ id: String(t.id), account: String(t.account || ''), url: validUrl(t.url) ? String(t.url) : '', title: String(t.title || '') })) : []
   })) : [];
+  // Aba extra sempre num container (conta) que existe.
+  for (const p of c.profiles) for (const t of p.tabs) if (!p.accounts.some(a => a.id === t.account)) t.account = p.accounts[0].id;
+  c.compact = c.compact === true;
+  c.panel = c.panel === 'spaces' ? 'spaces' : 'tabs';
   if (!modes[c.mode]) c.mode = 'balanced';
   if (!['grid', 'single'].includes(c.layout)) c.layout = 'grid';
   if (!['profile', 'overview'].includes(c.view)) c.view = 'profile';
@@ -61,21 +69,51 @@ export function validUrl(raw) {
 }
 
 export const frameKey = (profile, account) => `${profile.id}:${account.id}`;
+// Aba extra: mesma conta (container) da chave, mais o id da aba depois do "~".
+export const tabKey = (profile, tab) => `${profile.id}:${tab.account}~${tab.id}`;
+export const containerColor = (profile, accountId) => CONTAINER_COLORS[Math.max(0, profile.accounts.findIndex(a => a.id === accountId)) % CONTAINER_COLORS.length];
 
-// Telas que devem estar visíveis agora.
-export function visibleAccounts(profile, config) {
+/**
+ * Abas de um espaço (perfil): primeiro a tela principal de cada conta (o jogo), depois as
+ * abas extras. Cada uma: { key, kind: 'main'|'extra', account, url, tab?, index }.
+ */
+export function tabsOf(profile) {
+  if (!profile) return [];
+  const main = profile.accounts.map(a => ({ key: frameKey(profile, a), kind: 'main', account: a, url: profile.url }));
+  const extra = (profile.tabs || []).map(t => ({ key: tabKey(profile, t), kind: 'extra', account: profile.accounts.find(a => a.id === t.account) || profile.accounts[0], url: t.url, tab: t }));
+  return [...main, ...extra].map((t, index) => ({ ...t, index }));
+}
+
+// Abas que devem estar visíveis agora (mosaico = todas; individual = a selecionada).
+export function visibleTabs(profile, config) {
   if (!profile?.running || config.visualsHidden) return [];
-  return config.layout === 'grid' ? profile.accounts : [profile.accounts[config.focused] || profile.accounts[0]];
+  const tabs = tabsOf(profile).filter(t => t.url);
+  if (config.layout === 'grid') return tabs;
+  const t = tabsOf(profile)[config.focused] || tabsOf(profile)[0];
+  return t?.url ? [t] : [];
 }
 
-// Todas as telas de todos os perfis iniciados (visão geral).
+// Todas as abas de todos os perfis iniciados (visão geral).
 export function overviewTiles(config) {
-  return config.profiles.filter(p => p.running).flatMap(p => p.accounts.map((a, i) => ({ profile: p, account: a, index: i })));
+  return config.profiles.filter(p => p.running).flatMap(p => tabsOf(p).filter(t => t.url).map(t => ({ profile: p, account: t.account, index: t.index, tab: t })));
 }
 
-// Telas que podem permanecer residentes (perfis iniciados).
-export function residentKeys(config) {
-  return config.profiles.filter(p => p.running).flatMap(p => p.accounts.map(a => frameKey(p, a)));
+// Abas que podem permanecer residentes (perfis iniciados): key -> url.
+export function residentMap(config) {
+  const m = new Map();
+  for (const p of config.profiles) if (p.running) for (const t of tabsOf(p)) if (t.url) m.set(t.key, t.url);
+  return m;
+}
+
+// Texto da barra de endereço -> URL (endereço ou busca).
+export function toUrl(text) {
+  const s = String(text || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return validUrl(s) ? s : '';
+  if (!/\s/.test(s) && (/^[^/]+\.[a-z]{2,}(?::\d+)?(\/.*)?$/i.test(s) || /^localhost(:\d+)?(\/.*)?$/i.test(s))) {
+    const u = (/^localhost/i.test(s) ? 'http://' : 'https://') + s; return validUrl(u) ? u : '';
+  }
+  return 'https://www.google.com/search?q=' + encodeURIComponent(s);
 }
 
 // Limite padrão de telas residentes no modo Equilibrado, conforme a memória do aparelho.

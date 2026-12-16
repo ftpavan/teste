@@ -80,6 +80,8 @@ struct FpsMap(Mutex<HashMap<String, u32>>);
 struct Status {
     key: String,
     state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
 }
 
 fn label(key: &str) -> String {
@@ -285,9 +287,73 @@ fn emit_status(app: &AppHandle, key: &str, state: &str) {
     let _ = app.emit_to(
         EventTarget::webview("ui"),
         "frame-status",
-        Status { key: key.into(), state: state.into() },
+        Status { key: key.into(), state: state.into(), url: None },
     );
 }
+
+#[derive(Serialize, Clone)]
+struct KeyUrl {
+    key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    combo: Option<String>,
+}
+
+fn emit_ui<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) {
+    let _ = app.emit_to(EventTarget::webview("ui"), event, payload);
+}
+
+/// Atalhos do navegador também funcionam com o foco dentro de uma tela (o WebView2 entrega
+/// a tecla antes da página) e clicar dentro de uma tela a torna a tela ativa.
+#[cfg(windows)]
+fn install_keys(wv: &Webview, key: String) {
+    let app = wv.app_handle().clone();
+    let _ = wv.with_webview(move |pw| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+        let controller = pw.controller();
+        let (a1, k1) = (app.clone(), key.clone());
+        let handler = webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+            args.KeyEventKind(&mut kind)?;
+            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
+                return Ok(());
+            }
+            let mut vk = 0u32;
+            args.VirtualKey(&mut vk)?;
+            let down = |k: u16| GetKeyState(k as i32) < 0;
+            let (ctrl, shift, alt) = (down(VK_CONTROL.0), down(VK_SHIFT.0), down(VK_MENU.0));
+            let name = match vk {
+                0x09 => "tab".to_string(),
+                0x30..=0x39 | 0x41..=0x5A => ((vk as u8) as char).to_ascii_lowercase().to_string(),
+                _ => return Ok(()),
+            };
+            let combo = format!("{}{}{}{}", if ctrl { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" }, name);
+            const COMBOS: &[&str] = &["ctrl+t", "ctrl+w", "ctrl+l", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+alt+c", "alt+o", "alt+g"];
+            let digit = name.len() == 1 && name.as_bytes()[0].is_ascii_digit() && name != "0" && (ctrl ^ alt) && !shift;
+            if COMBOS.contains(&combo.as_str()) || digit {
+                args.SetHandled(true)?;
+                emit_ui(&a1, "shortcut", KeyUrl { key: k1.clone(), url: None, title: None, combo: Some(combo) });
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+        let (a2, k2) = (app.clone(), key.clone());
+        let focus = webview2_com::FocusChangedEventHandler::create(Box::new(move |_, _| {
+            emit_ui(&a2, "frame-focus", k2.clone());
+            Ok(())
+        }));
+        let _ = controller.add_GotFocus(&focus, &mut token);
+    });
+}
+
+#[cfg(not(windows))]
+fn install_keys(_: &Webview, _: String) {}
 
 fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
     let url: Url = t.url.parse().map_err(|e| format!("URL inválida: {e}"))?;
@@ -296,6 +362,7 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
     }
     let window = app.get_window("main").ok_or("janela principal não encontrada")?;
     let key = t.key.clone();
+    let (key_t, key_w, app_w) = (t.key.clone(), t.key.clone(), app.clone());
     let mut builder = WebviewBuilder::new(label(&t.key), WebviewUrl::External(url))
         .additional_browser_args(BROWSER_ARGS)
         .profile_identifier(profile_id(&t.account))
@@ -304,12 +371,27 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
         // Sem isto o wry recusa todo window.open, e os logins por pop-up (Google, Facebook,
         // Discord…) não abrem. Allow usa a janela pop-up padrão do WebView2, no mesmo perfil
         // da conta e com window.opener funcionando, que é o que o login precisa.
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Allow)
+        //
+        // Navegador: links "abrir em nova aba" (sem tamanho de janela) viram aba nova do app,
+        // na mesma conta; pop-ups com tamanho (logins) continuam como janela.
+        .on_new_window(move |url, features| {
+            if features.size().is_some() || !matches!(url.scheme(), "http" | "https") {
+                return tauri::webview::NewWindowResponse::Allow;
+            }
+            emit_ui(&app_w, "open-tab", KeyUrl { key: key_w.clone(), url: Some(url.to_string()), title: None, combo: None });
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_document_title_changed(move |wv, title| {
+            emit_ui(wv.app_handle(), "frame-title", KeyUrl { key: key_t.clone(), url: None, title: Some(title), combo: None });
+        })
         .on_page_load(move |wv, payload| {
             use tauri::webview::PageLoadEvent;
             let app = wv.app_handle().clone();
             match payload.event() {
-                PageLoadEvent::Started => emit_status(&app, &key, "loading"),
+                PageLoadEvent::Started => {
+                    emit_status(&app, &key, "loading");
+                    emit_ui(&app, "frame-url", KeyUrl { key: key.clone(), url: Some(payload.url().to_string()), title: None, combo: None });
+                }
                 PageLoadEvent::Finished => {
                     watch::mark_loaded(&key);
                     // O script de FPS reinicia a cada página: reaplica o limite atual.
@@ -318,6 +400,7 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
                         set_fps(&wv, fps);
                     }
                     emit_status(&app, &key, "live");
+                    emit_ui(&app, "frame-url", KeyUrl { key: key.clone(), url: Some(payload.url().to_string()), title: None, combo: None });
                 }
             }
         });
@@ -331,6 +414,7 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
     if options(app).ad_block {
         install_blocker(&wv);
     }
+    install_keys(&wv, t.key.clone());
     Ok(wv)
 }
 
@@ -352,14 +436,9 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
         if t.state == "close" {
             continue;
         }
-        let mut wv = app.get_webview(&label(&t.key));
-        if let (Some(w), Some(v)) = (&wv, map.get(&t.key)) {
-            if v.url != t.url {
-                let _ = w.close();
-                map.remove(&t.key);
-                wv = None;
-            }
-        }
+        // A URL só é usada ao criar a tela: depois disso a navegação é da própria página
+        // (ou explícita, por browser_action), como num navegador.
+        let wv = app.get_webview(&label(&t.key));
         let rect = t.rect.unwrap_or(Rect { x: OFFSCREEN, y: OFFSCREEN, width: 800.0, height: 600.0 });
         let wv = match wv {
             Some(w) => w,
@@ -369,7 +448,7 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
                 w
             }
             None => {
-                out.push(Status { key: t.key.clone(), state: "unloaded".into() });
+                out.push(Status { key: t.key.clone(), state: "unloaded".into(), url: None });
                 continue;
             }
         };
@@ -443,7 +522,7 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
             v.raster = quality;
         }
         let state = match t.state.as_str() { "show" => "live", "background" => "background", "hide" => "parked", _ => "suspended" };
-        out.push(Status { key: t.key.clone(), state: state.into() });
+        out.push(Status { key: t.key.clone(), state: state.into(), url: None });
     }
     Ok(out)
 }
@@ -508,12 +587,20 @@ async fn browser_action(app: AppHandle, key: String, action: String, url: Option
         "back" => wv.eval("history.back()").map_err(|e| e.to_string()),
         "forward" => wv.eval("history.forward()").map_err(|e| e.to_string()),
         "reload" => wv.reload().map_err(|e| e.to_string()),
-        "home" => {
+        "home" | "navigate" => {
             let url: Url = url.ok_or("URL ausente")?.parse().map_err(|e| format!("{e}"))?;
             wv.navigate(url).map_err(|e| e.to_string())
         }
         "focus" => wv.set_focus().map_err(|e| e.to_string()),
         _ => Err("ação desconhecida".into()),
+    }
+}
+
+/// Devolve o foco do teclado à interface (Ctrl+L dentro de uma tela).
+#[tauri::command]
+fn focus_ui(app: AppHandle) {
+    if let Some(ui) = app.get_webview("ui") {
+        let _ = ui.set_focus();
     }
 }
 
@@ -640,7 +727,7 @@ pub fn run() {
         .manage(FpsMap::default())
         .manage(Settings::default())
         .manage(Monitor(Mutex::new(sysinfo::System::new())))
-        .invoke_handler(tauri::generate_handler![sync_views, set_options, browser_action, get_config, save_config, get_usage, monitor::get_monitor, monitor::set_monitor, monitor::set_monitor_meta, watch::get_health])
+        .invoke_handler(tauri::generate_handler![sync_views, focus_ui, set_options, browser_action, get_config, save_config, get_usage, monitor::get_monitor, monitor::set_monitor, monitor::set_monitor_meta, watch::get_health])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Browser Gaming Suite")
