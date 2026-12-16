@@ -157,6 +157,7 @@ export function createFramePool({ layer, clipTo = null, onStatus = () => {} }) {
      * resident: Map key->url das telas de perfis iniciados.
      */
     sync({ visible, resident, mode: m, cap: c }) {
+      if (m === 'fluid') m = 'balanced'; // web: iframes ocultos já ficam vivos, Fluido = Equilibrado
       const modeChanged = m !== mode;
       mode = m; cap = c; allowed = new Set(resident.keys());
       for (const h of hosts.values()) ro.unobserve(h);

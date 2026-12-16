@@ -1,4 +1,4 @@
-# Browser Gaming Suite — desktop (Windows) v0.8.0
+# Browser Gaming Suite — desktop (Windows) v0.9.0
 
 App desktop novo, escrito do zero em Tauri 2.13 + WebView2. A interface é a mesma da versão web (`desktop/src` usa os mesmos arquivos).
 
@@ -80,3 +80,11 @@ Sites de jogos e players de vídeo abertos por muitas horas acumulam memória (v
 - Links "abrir em nova aba" viram aba no mesmo container; pop-ups com tamanho definido (logins do Google, Discord…) continuam como janela.
 - Clicar dentro de uma página a torna a aba ativa (som e FPS cheio).
 - Trocar de aba custa cerca de 2–3 ms de JavaScript na interface (medido com 23 abas); as páginas não recarregam.
+
+## Modo Fluido (0.9.0, padrão)
+
+- As 4 abas ocultas usadas mais recentemente continuam vivas fora da tela (estado `background`), então voltar a elas é instantâneo; as mais antigas ficam congeladas e, acima do limite, são fechadas como no Equilibrado.
+- Resolução sempre cheia (nada a redesenhar ao trocar a tela ativa) e pelo menos 60 FPS nas telas visíveis sem foco.
+- A interface envia a nova posição das telas no mesmo quadro da mudança (antes esperava o próximo), e o Rust mostra a tela nova antes de esconder a antiga.
+- Sem `backdrop-filter` (desfoque) na interface.
+- Na atualização, o modo passa para Fluido uma vez; depois vale a escolha em Recursos.

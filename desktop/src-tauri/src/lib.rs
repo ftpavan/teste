@@ -432,7 +432,11 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
         map.remove(&key);
     }
     let mut out = Vec::new();
-    for t in &targets {
+    // Primeiro as telas que vão aparecer, depois as que saem: na troca de aba a nova já está
+    // no lugar quando a antiga some (sem um quadro vazio no meio).
+    let mut ordered: Vec<&Target> = targets.iter().filter(|t| t.state == "show").collect();
+    ordered.extend(targets.iter().filter(|t| t.state != "show"));
+    for t in ordered {
         if t.state == "close" {
             continue;
         }
@@ -499,6 +503,8 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
         }
         let fps = match t.state.as_str() {
             "show" if t.active => 0,
+            // Fluido: telas visíveis sem foco a pelo menos 60 FPS.
+            "show" if opts.smooth && opts.inactive_fps != 0 => opts.inactive_fps.max(60),
             "show" => opts.inactive_fps,
             "background" => BACKGROUND_FPS,
             _ => v.fps,
@@ -511,6 +517,8 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
             }
         }
         let quality = match t.state.as_str() {
+            // Fluido: resolução sempre cheia, nada a redesenhar ao trocar a tela ativa ou de aba.
+            "show" | "background" if opts.smooth => Some(100),
             "show" if t.active => Some(100),
             "show" => Some(opts.inactive_quality),
             "background" => Some(50),
@@ -546,11 +554,13 @@ struct Options {
     keep_twitch: bool,
     /// Recarregar as telas, uma por vez, quando o app passar desta RAM (GB, 0 = nunca).
     ram_limit_gb: u32,
+    /// Modo Fluido: resolução sempre cheia e FPS mais alto nas telas sem foco.
+    smooth: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true, watch: true, freeze_minutes: 10, auto_reload: false, keep_twitch: true, ram_limit_gb: 8 }
+        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true, watch: true, freeze_minutes: 10, auto_reload: false, keep_twitch: true, ram_limit_gb: 8, smooth: false }
     }
 }
 
@@ -573,6 +583,7 @@ fn set_options(settings: State<Settings>, options: Options) {
             auto_reload: options.auto_reload,
             keep_twitch: options.keep_twitch,
             ram_limit_gb: options.ram_limit_gb.min(64),
+            smooth: options.smooth,
         };
     }
 }

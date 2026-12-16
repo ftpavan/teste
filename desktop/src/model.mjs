@@ -7,11 +7,12 @@ export const CONTAINER_COLORS = ['#6bb7f5', '#f5a66b', '#c88bff', '#6bf5a3', '#f
 export const modes = {
   performance: 'Desempenho: todas as telas iniciadas ficam carregadas e ativas em segundo plano. Usa mais memória.',
   balanced: 'Equilibrado: telas ocultas ficam congeladas (sem renderizar). Acima do limite de memória, as menos usadas são descarregadas.',
+  fluid: 'Fluido: como um navegador comum. As últimas abas usadas continuam vivas (troca instantânea), sempre em resolução cheia; as antigas ficam congeladas. Usa um pouco mais de memória que o Equilibrado.',
   eco: 'Economia: só as telas visíveis ficam carregadas. Telas ocultas são descarregadas após alguns segundos e recarregam ao voltar.'
 };
 
 export function initialConfig() {
-  return { version: 1, profiles: [], categories: [], selected: null, mode: 'balanced', layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile', inactiveFps: 30, inactiveQuality: 75, adBlock: true, watch: true, freezeMinutes: 10, autoReload: false, keepTwitch: true, ramLimitGb: 8, compact: false, panel: 'tabs' };
+  return { version: 1, profiles: [], categories: [], selected: null, mode: 'fluid', fluidOffered: true, layout: 'grid', focused: 0, restore: true, visualsHidden: false, residentCap: 0, view: 'profile', inactiveFps: 30, inactiveQuality: 75, adBlock: true, watch: true, freezeMinutes: 10, autoReload: false, keepTwitch: true, ramLimitGb: 8, compact: false, panel: 'tabs' };
 }
 
 export function normalizeConfig(raw) {
@@ -32,7 +33,9 @@ export function normalizeConfig(raw) {
   for (const p of c.profiles) for (const t of p.tabs) if (!p.accounts.some(a => a.id === t.account)) t.account = p.accounts[0].id;
   c.compact = c.compact === true;
   c.panel = c.panel === 'spaces' ? 'spaces' : 'tabs';
-  if (!modes[c.mode]) c.mode = 'balanced';
+  if (!modes[c.mode]) c.mode = 'fluid';
+  // 0.9.0: o modo Fluido passa a ser o padrão (uma vez; depois vale a escolha da pessoa).
+  if (!raw.fluidOffered) { c.mode = 'fluid'; c.fluidOffered = true; }
   if (!['grid', 'single'].includes(c.layout)) c.layout = 'grid';
   if (!['profile', 'overview'].includes(c.view)) c.view = 'profile';
   if (!c.profiles.some(p => p.id === c.selected)) c.selected = c.profiles[0]?.id || null;

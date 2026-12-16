@@ -4,6 +4,7 @@
 
 const MAX_LOADING = 2;          // telas novas carregando ao mesmo tempo
 const ECO_CLOSE_MS = 15000;     // Economia: fecha telas ocultas há mais tempo que isso
+const FLUID_ALIVE = 4;          // Fluido: abas ocultas mais recentes que continuam vivas (troca instantânea)
 
 export function createNativePool({ invoke, listen, clipTo, onStatus = () => {}, onError = () => {} }) {
   const status = new Map();     // key -> estado informado pelo Rust
@@ -53,8 +54,15 @@ export function createNativePool({ invoke, listen, clipTo, onStatus = () => {}, 
       else if (mode === 'eco') state = now - hiddenSince.get(key) > ECO_CLOSE_MS ? 'close' : 'suspend';
       list.push({ key, url, account, state });
     }
-    if (mode === 'balanced' && !overlay) {
-      const hidden = list.filter(t => t.state === 'hide' && status.has(t.key) && status.get(t.key) !== 'unloaded')
+    // Fluido: as últimas abas usadas seguem desenhando fora da tela, então voltar a elas é
+    // instantâneo (como no Zen); as mais antigas ficam congeladas.
+    if (mode === 'fluid' && !overlay) {
+      const alive = list.filter(t => t.state === 'hide' && status.has(t.key) && !['unloaded', 'queued'].includes(status.get(t.key)))
+        .sort((a, b) => (lastSeen.get(b.key) || 0) - (lastSeen.get(a.key) || 0)).slice(0, FLUID_ALIVE);
+      for (const t of alive) t.state = 'background';
+    }
+    if ((mode === 'balanced' || mode === 'fluid') && !overlay) {
+      const hidden = list.filter(t => ['hide', 'background'].includes(t.state) && !list.find(x => x.key === t.key && x.state === 'show') && status.has(t.key) && status.get(t.key) !== 'unloaded')
         .sort((a, b) => (lastSeen.get(a.key) || 0) - (lastSeen.get(b.key) || 0));
       let over = hidden.length + shown.size - Math.max(cap, shown.size);
       for (const t of hidden) { if (over-- <= 0) break; t.state = 'close'; }
@@ -88,7 +96,8 @@ export function createNativePool({ invoke, listen, clipTo, onStatus = () => {}, 
   new ResizeObserver(schedule).observe(clipTo);
 
   return {
-    sync({ visible, resident: r, mode: m, cap: c }) { hosts = visible; resident = r; mode = m; cap = c; schedule(); },
+    // Chamado logo depois de a interface mudar: envia na hora (no mesmo quadro), sem esperar o próximo.
+    sync({ visible, resident: r, mode: m, cap: c }) { hosts = visible; resident = r; mode = m; cap = c; cancelAnimationFrame(raf); raf = 0; flush(); },
     setOverlay(v) { overlay = v; if (v) { cancelAnimationFrame(raf); raf = 0; flush(); } else schedule(); },
     force() { lastSent = ''; schedule(); },
     setActive(key) { active = key; schedule(); },

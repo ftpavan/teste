@@ -299,3 +299,11 @@ body.compact .space-switch{flex-direction:column}
 body.compact #settings{font-size:0;text-align:center}body.compact #settings::before{content:"⚙";font-size:15px}
 body.compact .engine{justify-content:center}
 body.compact .tabs-panel{display:flex!important}
+
+/* Fluidez: sem desfoque (backdrop-filter) na interface. O fundo sólido parece igual e não
+   obriga a GPU a refazer o desfoque a cada quadro em que algo muda. */
+.sidebar{backdrop-filter:none;background:#0e131b}
+.controls{backdrop-filter:none;background:#121821}
+.toast{backdrop-filter:none}
+dialog::backdrop{backdrop-filter:none;background:rgba(3,5,9,.82)}
+.screen{contain:strict}

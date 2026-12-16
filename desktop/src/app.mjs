@@ -32,7 +32,7 @@ addEventListener('pagehide', () => { if (!saveHandle || native) return; (window.
 
 // ---------- Pool de telas ----------
 const statusText = { queued: 'Na fila para carregar…', loading: 'Carregando…', live: 'Ativa', background: 'Ativa em segundo plano', parked: 'Congelada (sem renderizar)', unloaded: 'Descarregada (abre ao mostrar)', stopped: 'Parada' };
-let badgeRaf = 0, usageText = '';
+let badgeRaf = 0, usageText = '', applyOptions = () => {};
 const onStatus = () => { if (!badgeRaf) badgeRaf = requestAnimationFrame(() => { badgeRaf = 0; updateBadges(); }); };
 const pool = native
   ? createNativePool({ invoke: tauri.core.invoke, listen: tauri.event.listen, clipTo: $('#screens'), onStatus, onError: e => toast(String(e), true) })
@@ -598,7 +598,7 @@ $('#delete-category').onclick = () => { const id = editingCategory; change(() =>
 $('#grid').onclick = () => change(() => { config.layout = 'grid'; });
 $('#single').onclick = () => change(() => { config.layout = 'single'; });
 $('#visuals').onclick = () => change(() => { config.visualsHidden = !config.visualsHidden; });
-$('#mode').onchange = e => { const mode = e.target.value; change(() => { config.mode = mode; }); toast(modes[mode]); };
+$('#mode').onchange = e => { const mode = e.target.value; change(() => { config.mode = mode; }); toast(modes[mode]); if (native) { applyOptions(); pool.force?.(); } };
 $('#overview').onclick = () => change(() => { config.view = 'overview'; });
 $('#run-all').onclick = () => change(() => { const start = config.profiles.some(p => !p.running); config.profiles.forEach(p => p.running = start); });
 $('#run').onclick = () => change(() => { const p = current(); if (p) p.running = !p.running; });
@@ -682,14 +682,14 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.8.0 desktop';
+  $('#app-version').textContent = 'v0.9.0 desktop';
   $('#accounts-hint').textContent = 'Cada container tem login próprio (perfil isolado do WebView2): abas no mesmo container dividem o login; containers diferentes, não. Todos dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');
     if (saved) { config = normalizeConfig(saved); if (!config.restore) config.profiles.forEach(p => p.running = false); }
     else persist(); // primeira execução: grava o que veio do armazenamento local
   } catch (e) { toast(`Não foi possível ler os perfis: ${e}`, true); }
-  const applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock, watch: config.watch, freezeMinutes: config.freezeMinutes, autoReload: config.autoReload, keepTwitch: config.keepTwitch, ramLimitGb: config.ramLimitGb } }).catch(() => {});
+  applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock, watch: config.watch, freezeMinutes: config.freezeMinutes, autoReload: config.autoReload, keepTwitch: config.keepTwitch, ramLimitGb: config.ramLimitGb, smooth: config.mode === 'fluid' } }).catch(() => {});
   applyOptions();
   $('#save-settings').addEventListener('click', () => { applyOptions(); pool.force?.(); });
   // "Silenciar tudo" na bandeja: reaplica o som de todas as telas.
