@@ -3,6 +3,7 @@
 //  - Vídeo pausado por ~4 s: dá play de novo (ou clica nos botões da Twitch).
 //  - Vídeo "tocando" mas sem avançar (carregando eterno) por ~15 s: pausa e dá play;
 //    se continuar travado mais ~15 s, recarrega só o player (no máximo 1 vez a cada 2 min).
+//  - A cada 2 horas recarrega o player: players de vídeo abertos por horas acumulam memória.
 (() => {
   if (!/(^|\.)twitch\.tv$/.test(location.hostname) || window.__bgsTwitch) return;
   window.__bgsTwitch = true;
@@ -12,7 +13,7 @@
     '[data-a-target="content-classification-gate-overlay-start-watching-button"]',
     'button[data-a-target="player-play-pause-button"][data-a-player-state="paused"]',
   ];
-  const STALL_MS = 15000, RELOAD_GAP_MS = 120000, KEY = '__bgsTwitchReload';
+  const FRESH_MS = 2 * 3600 * 1000, STALL_MS = 15000, RELOAD_GAP_MS = 120000, KEY = '__bgsTwitchReload';
   let pausedSince = 0, lastTime = -1, stuckSince = 0, nudged = false;
 
   const resume = video => {
@@ -41,6 +42,7 @@
     const video = document.querySelector('video');
     if (!video) return;
     if (video.ended) { pausedSince = stuckSince = 0; return; }
+    if (performance.now() > FRESH_MS) { location.reload(); return; }
 
     if (video.paused) {
       stuckSince = 0;

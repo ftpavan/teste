@@ -108,11 +108,84 @@ fn publish(app: &AppHandle, key: &str) {
 }
 
 pub fn init(app: &AppHandle) {
-    let app = app.clone();
+    let a = app.clone();
     thread::spawn(move || loop {
         thread::sleep(EVERY);
-        tick(&app);
+        tick(&a);
     });
+    let a = app.clone();
+    thread::spawn(move || ram_guard(a));
+}
+
+// ---------------- Limite de RAM ----------------
+//
+// Páginas de jogo e players de vídeo que ficam horas abertos costumam acumular memória
+// (vazamentos do próprio site). Recarregar a página devolve tudo. Quando o app passa do
+// limite, as telas são recarregadas uma por vez (a mais antiga primeiro), com intervalo,
+// até a RAM voltar a um nível seguro.
+
+const RAM_EVERY: Duration = Duration::from_secs(20);
+const RAM_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+
+fn loaded_at() -> &'static Mutex<HashMap<String, Instant>> {
+    static M: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Chamado quando uma tela termina de carregar uma página.
+pub fn mark_loaded(key: &str) {
+    loaded_at().lock().unwrap().insert(key.to_string(), Instant::now());
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Recycle {
+    ram_mb: f64,
+    limit_mb: f64,
+    /// Telas na fila para recarregar (0 = terminou).
+    left: usize,
+}
+
+fn ram_guard(app: AppHandle) {
+    let mut sys = sysinfo::System::new();
+    let mut queue: Vec<String> = Vec::new();
+    let mut cooldown_until: Option<Instant> = None;
+    loop {
+        thread::sleep(RAM_EVERY);
+        let limit_gb = crate::options(&app).ram_limit_gb;
+        if limit_gb == 0 {
+            queue.clear();
+            continue;
+        }
+        let limit_mb = limit_gb as f64 * 1024.0;
+        let ram_mb = crate::measure(&mut sys).ram_mb;
+        let running = crate::monitor::running_keys();
+        queue.retain(|k| running.contains(k));
+        if queue.is_empty() {
+            if ram_mb < limit_mb || cooldown_until.is_some_and(|t| Instant::now() < t) {
+                continue;
+            }
+            // Mais antigas primeiro: são as que mais acumularam.
+            let loaded = loaded_at().lock().unwrap().clone();
+            let mut keys = running;
+            keys.sort_by_key(|k| loaded.get(k).copied().unwrap_or_else(Instant::now));
+            queue = keys;
+            queue.reverse(); // pop() tira do fim
+            cooldown_until = Some(Instant::now() + RAM_COOLDOWN);
+        } else if ram_mb < limit_mb * 0.7 {
+            // Já voltou a um nível confortável: não precisa recarregar o resto.
+            queue.clear();
+            let _ = app.emit_to(EventTarget::webview("ui"), "ram-recycle", Recycle { ram_mb, limit_mb, left: 0 });
+            continue;
+        }
+        if let Some(key) = queue.pop() {
+            if let Some(wv) = app.get_webview(&crate::label(&key)) {
+                let _ = wv.reload();
+                mark_loaded(&key);
+            }
+            let _ = app.emit_to(EventTarget::webview("ui"), "ram-recycle", Recycle { ram_mb, limit_mb, left: queue.len() });
+        }
+    }
 }
 
 fn tick(app: &AppHandle) {

@@ -311,6 +311,7 @@ fn create(app: &AppHandle, t: &Target, rect: Rect) -> Result<Webview, String> {
             match payload.event() {
                 PageLoadEvent::Started => emit_status(&app, &key, "loading"),
                 PageLoadEvent::Finished => {
+                    watch::mark_loaded(&key);
                     // O script de FPS reinicia a cada página: reaplica o limite atual.
                     let fps = app.state::<FpsMap>().0.lock().ok().and_then(|m| m.get(&key).copied()).unwrap_or(0);
                     if fps > 0 {
@@ -464,11 +465,13 @@ struct Options {
     auto_reload: bool,
     /// Dar play sozinho nos players da Twitch que pararem (telas abertas daqui em diante).
     keep_twitch: bool,
+    /// Recarregar as telas, uma por vez, quando o app passar desta RAM (GB, 0 = nunca).
+    ram_limit_gb: u32,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true, watch: true, freeze_minutes: 10, auto_reload: false, keep_twitch: true }
+        Options { inactive_fps: 30, inactive_quality: 75, ad_block: true, watch: true, freeze_minutes: 10, auto_reload: false, keep_twitch: true, ram_limit_gb: 8 }
     }
 }
 
@@ -490,6 +493,7 @@ fn set_options(settings: State<Settings>, options: Options) {
             freeze_minutes: options.freeze_minutes.min(240),
             auto_reload: options.auto_reload,
             keep_twitch: options.keep_twitch,
+            ram_limit_gb: options.ram_limit_gb.min(64),
         };
     }
 }
@@ -548,8 +552,13 @@ struct Monitor(Mutex<sysinfo::System>);
 
 #[tauri::command]
 fn get_usage(monitor: State<Monitor>) -> Result<Usage, String> {
-    use sysinfo::{Pid, ProcessesToUpdate};
     let mut sys = monitor.0.lock().map_err(|e| e.to_string())?;
+    Ok(measure(&mut sys))
+}
+
+/// RAM/CPU do app e de toda a árvore de processos do WebView2.
+fn measure(sys: &mut sysinfo::System) -> Usage {
+    use sysinfo::{Pid, ProcessesToUpdate};
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let me = Pid::from_u32(std::process::id());
     let procs = sys.processes();
@@ -568,7 +577,7 @@ fn get_usage(monitor: State<Monitor>) -> Result<Usage, String> {
             cpu += p.cpu_usage();
         }
     }
-    Ok(Usage { ram_mb: ram as f64 / 1048576.0, cpu_percent: cpu / cores, processes: tree.len() })
+    Usage { ram_mb: ram as f64 / 1048576.0, cpu_percent: cpu / cores, processes: tree.len() }
 }
 
 fn show_main(app: &AppHandle) {

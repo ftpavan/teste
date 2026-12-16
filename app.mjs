@@ -392,6 +392,7 @@ $('#settings').onclick = () => {
   if ($('#quality')) $('#quality').value = String(config.inactiveQuality ?? 75);
   if ($('#adblock')) $('#adblock').checked = config.adBlock !== false;
   if ($('#keep-twitch')) $('#keep-twitch').checked = config.keepTwitch !== false;
+  if ($('#ram-limit')) $('#ram-limit').value = String(config.ramLimitGb ?? 8);
   if ($('#watch')) { $('#watch').checked = config.watch !== false; $('#freeze').value = String(config.freezeMinutes ?? 10); $('#auto-reload').checked = !!config.autoReload; }
   $('#restore').checked = config.restore;
   $('#cap').value = config.residentCap || '';
@@ -413,7 +414,7 @@ $('#save-settings').onclick = async () => {
   const keepTwitch = $('#keep-twitch')?.checked ?? true;
   if (native && (adBlock !== config.adBlock || keepTwitch !== config.keepTwitch)) toast('Essa opção vale para telas abertas a partir de agora. Pare e inicie o perfil para aplicar.');
   const watch = $('#watch')?.checked ?? true, freezeMinutes = Number($('#freeze')?.value ?? 10), autoReload = $('#auto-reload')?.checked ?? false;
-  change(() => { config.inactiveFps = fps; config.inactiveQuality = quality; config.adBlock = adBlock; config.watch = watch; config.freezeMinutes = freezeMinutes; config.autoReload = autoReload; config.keepTwitch = keepTwitch; config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
+  change(() => { config.inactiveFps = fps; config.inactiveQuality = quality; config.adBlock = adBlock; config.watch = watch; config.freezeMinutes = freezeMinutes; config.autoReload = autoReload; config.keepTwitch = keepTwitch; config.ramLimitGb = Number($('#ram-limit')?.value ?? 8); config.restore = $('#restore').checked; config.residentCap = Number.isInteger(cap) && cap > 0 ? Math.min(cap, 32) : 0; });
   closeDialog($('#settings-dialog'));
 };
 $('#export').onclick = () => {
@@ -449,14 +450,14 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.6.4 desktop';
+  $('#app-version').textContent = 'v0.7.0 desktop';
   $('#accounts-hint').textContent = 'Cada tela tem login próprio (perfil isolado do WebView2), mas todas dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');
     if (saved) { config = normalizeConfig(saved); if (!config.restore) config.profiles.forEach(p => p.running = false); }
     else persist(); // primeira execução: grava o que veio do armazenamento local
   } catch (e) { toast(`Não foi possível ler os perfis: ${e}`, true); }
-  const applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock, watch: config.watch, freezeMinutes: config.freezeMinutes, autoReload: config.autoReload, keepTwitch: config.keepTwitch } }).catch(() => {});
+  const applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock, watch: config.watch, freezeMinutes: config.freezeMinutes, autoReload: config.autoReload, keepTwitch: config.keepTwitch, ramLimitGb: config.ramLimitGb } }).catch(() => {});
   applyOptions();
   $('#save-settings').addEventListener('click', () => { applyOptions(); pool.force?.(); });
   // "Silenciar tudo" na bandeja: reaplica o som de todas as telas.
@@ -474,6 +475,11 @@ if (native) {
   tauri.event.listen('health', ({ payload }) => onHealth(payload));
   tauri.core.invoke('get_health').then(onHealth).catch(() => {});
   tauri.event.listen('health-reload', ({ payload }) => toast(`↻ ${nameOf(payload)} estava parada e foi recarregada.`));
+  // Limite de RAM: telas sendo recarregadas uma por vez.
+  tauri.event.listen('ram-recycle', ({ payload: r }) => {
+    const gb = v => (v / 1024).toFixed(1).replace('.', ',') + ' GB';
+    toast(r.left ? `RAM em ${gb(r.ramMb)} (limite ${gb(r.limitMb)}): recarregando as telas uma por vez, faltam ${r.left}.` : `Reciclagem concluída: RAM em ${gb(r.ramMb)}.`);
+  });
   // Celular: "Tornar ativa".
   tauri.event.listen('remote-active', ({ payload }) => { pool.setActive(payload); markActive(); updateBadges(); });
   const usage = async () => {

@@ -63,3 +63,7 @@ Opção em Preferências (ligada por padrão): um script roda em todos os frames
 0.6.3: fundo escuro (#07090d) na janela e em todas as webviews, no lugar do branco padrão do WebView2, para acabar com o flash branco ao criar, mostrar ou trocar de página.
 
 0.6.4: o vigia não usa mais captura com `clip`/`scale`, que fazia o Chromium emular outro tamanho de tela e todas as telas piscarem em branco uma vez por minuto.
+
+## Limite de RAM (0.7.0)
+
+Sites de jogos e players de vídeo abertos por muitas horas acumulam memória (vazamento dos próprios sites). Em Preferências › "Reciclar telas quando o app passar de" (padrão 8 GB): a cada 20 s o app mede a RAM de toda a árvore de processos; acima do limite, recarrega as telas uma por vez, a mais antiga primeiro, até a RAM ficar abaixo de 70% do limite. Depois espera 30 min antes de outro ciclo. O player da Twitch também se recarrega sozinho a cada 2 horas.
