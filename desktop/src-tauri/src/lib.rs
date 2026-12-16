@@ -26,9 +26,12 @@ use tauri::{
 };
 
 /// Precisam ser idênticos em todas as webviews que dividem a pasta de dados.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,MediaRouter \
+/// As três últimas opções (e IntensiveWakeUpThrottling) impedem o Chromium de desacelerar páginas
+/// escondidas, minimizadas ou na bandeja: jogos e timers seguem no ritmo normal em segundo plano.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,MediaRouter,IntensiveWakeUpThrottling,CalculateNativeWinOcclusion \
 --disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability \
---no-pings --disable-breakpad --autoplay-policy=no-user-gesture-required";
+--no-pings --disable-breakpad --autoplay-policy=no-user-gesture-required \
+--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 const FPS_SCRIPT: &str = include_str!("fps.js");
 const TWITCH_SCRIPT: &str = include_str!("twitch.js");
 const BACKGROUND_FPS: u32 = 15;
@@ -506,6 +509,9 @@ async fn sync_views(app: AppHandle, views: State<'_, Views>, targets: Vec<Target
             // Fluido: telas visíveis sem foco a pelo menos 60 FPS.
             "show" if opts.smooth && opts.inactive_fps != 0 => opts.inactive_fps.max(60),
             "show" => opts.inactive_fps,
+            // Fluido/Desempenho: em segundo plano no mesmo FPS das telas sem foco (jogos que
+            // contam o tempo por quadro não ficam lentos); senão, 15 FPS.
+            "background" if opts.smooth => if opts.inactive_fps == 0 { 0 } else { opts.inactive_fps.max(30) },
             "background" => BACKGROUND_FPS,
             _ => v.fps,
         };

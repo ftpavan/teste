@@ -1,6 +1,6 @@
 [package]
 name = "browser-gaming-suite"
-version = "0.9.0"
+version = "0.9.1"
 description = "Browser Gaming Suite"
 edition = "2021"
 publish = false

@@ -49,7 +49,8 @@ export function createNativePool({ invoke, listen, clipTo, onStatus = () => {}, 
       }
       if (!hiddenSince.has(key)) hiddenSince.set(key, now);
       let state = 'hide';
-      if (overlay) state = 'hide';
+      // Com um diálogo aberto as telas saem da frente; no Desempenho e no Fluido continuam rodando.
+      if (overlay) state = loaded && (mode === 'performance' || mode === 'fluid') ? 'background' : 'hide';
       else if (mode === 'performance') state = loaded || newLoads-- > 0 ? 'background' : 'hide';
       else if (mode === 'eco') state = now - hiddenSince.get(key) > ECO_CLOSE_MS ? 'close' : 'suspend';
       list.push({ key, url, account, state });

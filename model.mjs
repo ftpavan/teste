@@ -5,7 +5,7 @@ export const MAX_TABS = 24; // abas extras por espaço
 export const CONTAINER_COLORS = ['#6bb7f5', '#f5a66b', '#c88bff', '#6bf5a3', '#f56b8f', '#f5e46b', '#6bf5ec', '#b0b8c4'];
 
 export const modes = {
-  performance: 'Desempenho: todas as telas iniciadas ficam carregadas e ativas em segundo plano. Usa mais memória.',
+  performance: 'Desempenho: todas as abas dos espaços iniciados ficam carregadas e rodando em segundo plano, sem congelar, em resolução cheia. Usa mais memória.',
   balanced: 'Equilibrado: telas ocultas ficam congeladas (sem renderizar). Acima do limite de memória, as menos usadas são descarregadas.',
   fluid: 'Fluido: como um navegador comum. As últimas abas usadas continuam vivas (troca instantânea), sempre em resolução cheia; as antigas ficam congeladas. Usa um pouco mais de memória que o Equilibrado.',
   eco: 'Economia: só as telas visíveis ficam carregadas. Telas ocultas são descarregadas após alguns segundos e recarregam ao voltar.'

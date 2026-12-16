@@ -88,3 +88,5 @@ Sites de jogos e players de vídeo abertos por muitas horas acumulam memória (v
 - A interface envia a nova posição das telas no mesmo quadro da mudança (antes esperava o próximo), e o Rust mostra a tela nova antes de esconder a antiga.
 - Sem `backdrop-filter` (desfoque) na interface.
 - Na atualização, o modo passa para Fluido uma vez; depois vale a escolha em Recursos.
+
+0.9.1: tudo rodando em segundo plano sem congelar. Desempenho mantém todas as abas dos espaços iniciados vivas (agora em resolução cheia e no FPS das telas sem foco, mínimo 30); diálogos abertos tiram as telas da frente sem congelar (Desempenho/Fluido); e o WebView2 roda com `--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows` e sem `IntensiveWakeUpThrottling`/`CalculateNativeWinOcclusion`, para páginas escondidas, janela minimizada ou na bandeja não desacelerarem.

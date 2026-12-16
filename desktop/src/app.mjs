@@ -682,14 +682,14 @@ if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 // ---------- Desktop: perfis em arquivo, uso de RAM/CPU, FPS das telas sem foco ----------
 if (native) {
   $('.brand > div > span').textContent = 'SUITE / DESKTOP';
-  $('#app-version').textContent = 'v0.9.0 desktop';
+  $('#app-version').textContent = 'v0.9.1 desktop';
   $('#accounts-hint').textContent = 'Cada container tem login próprio (perfil isolado do WebView2): abas no mesmo container dividem o login; containers diferentes, não. Todos dividem o mesmo processo do navegador, o que economiza memória.';
   try {
     const saved = await tauri.core.invoke('get_config');
     if (saved) { config = normalizeConfig(saved); if (!config.restore) config.profiles.forEach(p => p.running = false); }
     else persist(); // primeira execução: grava o que veio do armazenamento local
   } catch (e) { toast(`Não foi possível ler os perfis: ${e}`, true); }
-  applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock, watch: config.watch, freezeMinutes: config.freezeMinutes, autoReload: config.autoReload, keepTwitch: config.keepTwitch, ramLimitGb: config.ramLimitGb, smooth: config.mode === 'fluid' } }).catch(() => {});
+  applyOptions = () => tauri.core.invoke('set_options', { options: { inactiveFps: config.inactiveFps, inactiveQuality: config.inactiveQuality, adBlock: config.adBlock, watch: config.watch, freezeMinutes: config.freezeMinutes, autoReload: config.autoReload, keepTwitch: config.keepTwitch, ramLimitGb: config.ramLimitGb, smooth: config.mode === 'fluid' || config.mode === 'performance' } }).catch(() => {});
   applyOptions();
   $('#save-settings').addEventListener('click', () => { applyOptions(); pool.force?.(); });
   // "Silenciar tudo" na bandeja: reaplica o som de todas as telas.
